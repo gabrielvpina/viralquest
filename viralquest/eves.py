@@ -484,25 +484,71 @@ class EveDetector:
 # ===========================================================================
 
 def _blastx_from_dict(d: dict) -> BlastxResult:
+    sseq = d.get("subject_seq") or ""
+    slen = int(d.get("subject_length") or 0)
     h = BlastxResult(
-        query_id      = d.get("query_id", ""),
-        subject_id    = d.get("subject_id", ""),
-        subject_title = d.get("subject_title", ""),
-        pct_identity  = float(d.get("pct_identity") or 0.0),
-        aln_length    = int(d.get("aln_length") or 0),
-        mismatches    = int(d.get("mismatches") or 0),
-        gap_opens     = int(d.get("gap_opens") or 0),
-        query_start   = int(d.get("query_start") or 0),
-        query_end     = int(d.get("query_end") or 0),
-        subject_start = int(d.get("subject_start") or 0),
-        subject_end   = int(d.get("subject_end") or 0),
-        e_value       = float(d.get("e_value") if d.get("e_value") is not None else 1.0),
-        bit_score     = float(d.get("bit_score") or 0.0),
+        query_id       = d.get("query_id", ""),
+        subject_id     = d.get("subject_id", ""),
+        subject_title  = d.get("subject_title", ""),
+        pct_identity   = float(d.get("pct_identity") or 0.0),
+        aln_length     = int(d.get("aln_length") or 0),
+        mismatches     = int(d.get("mismatches") or 0),
+        gap_opens      = int(d.get("gap_opens") or 0),
+        query_start    = int(d.get("query_start") or 0),
+        query_end      = int(d.get("query_end") or 0),
+        subject_start  = int(d.get("subject_start") or 0),
+        subject_end    = int(d.get("subject_end") or 0),
+        e_value        = float(d.get("e_value") if d.get("e_value") is not None else 1.0),
+        bit_score      = float(d.get("bit_score") or 0.0),
+        subject_seq    = sseq,
+        subject_length = slen or len(sseq),
     )
     h.query_coverage = float(d.get("query_coverage") or 0.0)
     if d.get("species"):
         h.species = d["species"]
     return h
+
+
+def _eve_from_dict(d: dict | None) -> EveResult | None:
+    if not isinstance(d, dict):
+        return None
+    raw_hits = d.get("hits") or []
+    if not raw_hits:
+        return None
+    hits = [
+        EveHit(
+            qseqid     = h.get("qseqid", ""),
+            sseqid     = h.get("sseqid", ""),
+            stitle     = h.get("stitle", ""),
+            qlen       = int(h.get("qlen") or 0),
+            slen       = int(h.get("slen") or 0),
+            pident     = float(h.get("pident") or 0.0),
+            aln_length = int(h.get("aln_length") or 0),
+            mismatches = int(h.get("mismatches") or 0),
+            gap_opens  = int(h.get("gap_opens") or 0),
+            qstart     = int(h.get("qstart") or 0),
+            qend       = int(h.get("qend") or 0),
+            sstart     = int(h.get("sstart") or 0),
+            send       = int(h.get("send") or 0),
+            strand     = h.get("strand") or "+",
+            qcovhsp    = float(h.get("qcovhsp") or 0.0),
+            evalue     = float(h.get("evalue") if h.get("evalue") is not None else 1.0),
+            bit_score  = float(h.get("bit_score") or 0.0),
+        )
+        for h in raw_hits
+    ]
+    best_cov = d.get("best_coverage")
+    if best_cov is None:
+        best_cov = hits[0].qcovhsp if hits else float(d.get("merged_query_coverage") or 0.0)
+    return EveResult(
+        status         = d.get("status") or classify_eve(float(best_cov), float(d.get("best_identity") or 0.0)),
+        best_coverage  = float(best_cov),
+        best_identity  = float(d.get("best_identity") or (hits[0].pident if hits else 0.0)),
+        best_evalue    = float(d.get("best_evalue") if d.get("best_evalue") is not None else (hits[0].evalue if hits else 1.0)),
+        best_bit_score = float(d.get("best_bit_score") or (hits[0].bit_score if hits else 0.0)),
+        host_contig    = d.get("host_contig") or (hits[0].sseqid if hits else ""),
+        hits           = hits,
+    )
 
 
 def _blastn_from_dict(d: dict) -> BlastnResult:
@@ -579,6 +625,7 @@ def reconstruct_sequences_from_report(report: dict) -> list[NucSequence]:
         seq.blastx_nr_hits = [_blastx_from_dict(h) for h in (sd.get("blastx_nr_hits") or [])]
         seq.blastn_hits    = [_blastn_from_dict(h) for h in (sd.get("blastn_hits") or [])]
         seq.orfs           = [_orf_from_dict(o) for o in (sd.get("orfs") or [])]
+        seq.eve_result     = _eve_from_dict(sd.get("eve_result"))
         seqs.append(seq)
     return seqs
 

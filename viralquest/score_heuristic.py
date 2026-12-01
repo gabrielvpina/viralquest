@@ -46,6 +46,7 @@ All thresholds, weights, and the penalty magnitude are module-level constants
 grouped under "CALIBRATION" below, so they can be tuned against reference data.
 """
 
+import math
 import re
 
 from loguru import logger
@@ -55,6 +56,7 @@ from viralquest.biodata import (
     BlastxResult,
     EveResult,
     HeuristicScore,
+    NOVELTY_TIERS,
     NucSequence,
     ScoreComponents,
 )
@@ -149,6 +151,33 @@ EVE_ID_FRAC:        float = 0.5
 EVE_COV_FRAC:       float = 0.5
 EVE_PENALTY_SEVERE: float = 0.15
 EVE_PENALTY_MILD:   float = 0.70
+
+# Short-contig length penalty (Proposal A — new-score.md).
+# Smooth logarithmic damping below LEN_PENALTY_HI_NT (1000 nt) down to floor
+# LEN_PENALTY_MIN (0.55) at/below LEN_PENALTY_LO_NT (250 nt). Small complete
+# viral genomes / segments >= 1000 nt receive no penalty (1.0). Never alters
+# classification or novelty.
+LEN_PENALTY_LO_NT:  int   = 250
+LEN_PENALTY_HI_NT:  int   = 1000
+LEN_PENALTY_MIN:    float = 0.55
+
+# Reference completeness bonus (Proposal A — new-score.md).
+# Strictly non-negative (+0 .. COMP_MAX_BONUS, final score capped at 100),
+# rewarding exogenous viral contigs >= COMP_MIN_SEQ_LEN that recover a large
+# fraction of their viral BLASTn nucleotide reference (scov_nt) and/or BLASTx
+# protein reference (scov_aa). Never rewards EVEs or non-viral FPs.
+COMP_MIN_SEQ_LEN:         int   = 1000
+COMP_MIN_SLEN_NT:         int   = 800
+COMP_MIN_SLEN_AA:         int   = 200
+COMP_PARTIAL_MIN_SLEN_NT: int   = 2000
+COMP_PARTIAL_MIN_SLEN_AA: int   = 500
+COMP_SCOV_LO:             float = 0.30
+COMP_SCOV_HI:             float = 0.85
+COMP_MAX_BONUS:           float = 12.0
+COMP_NT_WEIGHT:           float = 0.60
+COMP_AA_WEIGHT:           float = 0.40
+
+_PARTIAL_TITLE_RE = re.compile(r"\bpartial\b", re.IGNORECASE)
 
 # Subject-title viral-term matcher. Searches anywhere in the title (not only
 # inside NCBI brackets) so non-standard BLASTn databases are still classified.
@@ -277,6 +306,85 @@ def _eve_penalty(eve: EveResult | None) -> float:
     return round(max(EVE_PENALTY_SEVERE, min(EVE_PENALTY_MILD, factor)), 4)
 
 
+def _length_penalty(length_nt: int) -> float:
+    """
+    Continuous log-length penalty for short contigs (< LEN_PENALTY_HI_NT).
+
+    Contigs >= 1000 nt (or stubs with unknown length <= 0) receive 1.0.
+    Contigs <= 250 nt hit the floor LEN_PENALTY_MIN (0.55).
+    """
+    if length_nt <= 0 or length_nt >= LEN_PENALTY_HI_NT:
+        return 1.0
+    if length_nt <= LEN_PENALTY_LO_NT:
+        return LEN_PENALTY_MIN
+    t = (math.log(length_nt) - math.log(LEN_PENALTY_LO_NT)) / (
+        math.log(LEN_PENALTY_HI_NT) - math.log(LEN_PENALTY_LO_NT)
+    )
+    return round(LEN_PENALTY_MIN + t * (1.0 - LEN_PENALTY_MIN), 4)
+
+
+def _blastn_scov(viral_bn: BlastnResult | None) -> float | None:
+    """Aligned fraction of the viral BLASTn nucleotide subject (0..1), or None if unusable."""
+    if viral_bn is None or viral_bn.slen < COMP_MIN_SLEN_NT or viral_bn.qlen <= 0:
+        return None
+    if _PARTIAL_TITLE_RE.search(viral_bn.stitle or "") and viral_bn.slen < COMP_PARTIAL_MIN_SLEN_NT:
+        return None
+    aligned_nt = viral_bn.qlen * (max(0.0, min(100.0, float(viral_bn.qcovhsp))) / 100.0)
+    return round(min(1.0, aligned_nt / viral_bn.slen), 4)
+
+
+def _blastx_scov(bx: BlastxResult | None) -> float | None:
+    """Aligned fraction of the viral BLASTx protein subject (0..1), or None if unusable."""
+    if bx is None:
+        return None
+    slen_aa = bx.effective_subject_length
+    if slen_aa < COMP_MIN_SLEN_AA:
+        return None
+    if _PARTIAL_TITLE_RE.search(bx.subject_title or "") and slen_aa < COMP_PARTIAL_MIN_SLEN_AA:
+        return None
+    aligned_aa = abs(bx.subject_end - bx.subject_start) + 1
+    if aligned_aa <= 1 and bx.aln_length > 0:
+        aligned_aa = bx.aln_length
+    return round(min(1.0, aligned_aa / slen_aa), 4)
+
+
+def _completeness_bonus(
+    seq: NucSequence,
+    viral_bn: BlastnResult | None,
+    bx: BlastxResult | None,
+    fp_penalty: float,
+    eve_penalty: float,
+) -> tuple[float, float | None, float | None]:
+    """
+    Additive completeness bonus (+0..COMP_MAX_BONUS) based on subject coverage
+    against viral BLASTn (nt) and BLASTx (aa) hits.
+
+    Returns ``(bonus, scov_nt, scov_aa)``. Disabled for short contigs
+    (< COMP_MIN_SEQ_LEN), non-viral false positives, and host-integrated EVEs.
+    """
+    scov_nt = _blastn_scov(viral_bn)
+    scov_aa = _blastx_scov(bx)
+
+    if seq.length < COMP_MIN_SEQ_LEN or fp_penalty < 1.0 or eve_penalty < 1.0:
+        return 0.0, scov_nt, scov_aa
+
+    if scov_nt is not None and scov_aa is not None:
+        scov = max(
+            COMP_NT_WEIGHT * scov_nt + COMP_AA_WEIGHT * scov_aa,
+            scov_nt,
+            0.8 * scov_aa,
+        )
+    elif scov_nt is not None:
+        scov = scov_nt
+    elif scov_aa is not None:
+        scov = scov_aa
+    else:
+        return 0.0, None, None
+
+    bonus = round(COMP_MAX_BONUS * (_ramp(scov, COMP_SCOV_LO, COMP_SCOV_HI) / 100.0), 2)
+    return bonus, scov_nt, scov_aa
+
+
 # ===========================================================================
 # Analysis text
 # ===========================================================================
@@ -291,6 +399,10 @@ def _build_analysis(
     viral_bn: BlastnResult | None,
     bx: BlastxResult | None,
     eve_penalty: float = 1.0,
+    length_penalty: float = 1.0,
+    completeness_bonus: float = 0.0,
+    scov_nt: float | None = None,
+    scov_aa: float | None = None,
 ) -> str:
     def _lowcov_note(qcov: float) -> str:
         return (f" — low-coverage penalty x{LOWCOV_PENALTY:g}"
@@ -337,6 +449,19 @@ def _build_analysis(
             f"aligned to host contig '{eve.host_contig}' at {eve.best_identity:.1f}% identity / "
             f"{eve.best_coverage:.1f}% coverage."
         )
+    if length_penalty < 1.0 and seq.length > 0:
+        parts.append(
+            f"Short-contig penalty x{length_penalty:.2f} applied "
+            f"({seq.length:,} nt < {LEN_PENALTY_HI_NT:,} nt)."
+        )
+    if completeness_bonus > 0.0:
+        cov_bits: list[str] = []
+        if scov_nt is not None and viral_bn is not None:
+            cov_bits.append(f"BLASTn {scov_nt * 100:.0f}% of {viral_bn.slen:,} nt ref")
+        if scov_aa is not None and bx is not None:
+            cov_bits.append(f"BLASTx {scov_aa * 100:.0f}% of {bx.effective_subject_length:,} aa ref")
+        detail = f" ({'; '.join(cov_bits)})" if cov_bits else ""
+        parts.append(f"Completeness bonus +{completeness_bonus:.1f} applied{detail}.")
     if applied:
         w = ", ".join(f"{k} {applied[k]*100:.0f}%" for k in applied)
         parts.append(f"Weights applied: {w}.")
@@ -469,16 +594,31 @@ class HeuristicScorer:
         single_penalty = SINGLE_EVIDENCE_PENALTY if len(present) == 1 else 1.0
         # host-genome EVE alignment: continuous damping based on identity + coverage.
         eve_penalty = _eve_penalty(seq.eve_result)
+        # short-contig penalty: smooth log damping below 1000 nt.
+        length_penalty = _length_penalty(seq.length)
         # components.penalty stores the combined post-sum dampers (1.0 = none).
-        penalty = round(fp_penalty * single_penalty * eve_penalty, 4)
+        penalty = round(fp_penalty * single_penalty * eve_penalty * length_penalty, 4)
 
-        vq_score = int(max(0, min(100, round(raw_score * penalty))))
+        # completeness bonus: additive reward for exogenous viral contigs >= 1000 nt
+        # that recover a large fraction of their viral BLASTn / BLASTx reference.
+        if present:
+            completeness_bonus, scov_nt, scov_aa = _completeness_bonus(
+                seq, viral_bn, bx, fp_penalty, eve_penalty
+            )
+        else:
+            completeness_bonus, scov_nt, scov_aa = 0.0, None, None
+
+        vq_score = int(max(0, min(100, round(raw_score * penalty + completeness_bonus))))
         classification = _classify(present, viral_bn, bx, fp_penalty)
         novelty, novelty_flags = _novelty(classification, viral_bn, bx)
         blastn_species = _extract_species(viral_bn.stitle) if viral_bn else ""
         analysis = _build_analysis(
             seq, present, applied, fp_penalty, single_penalty, fp_hit, viral_bn, bx,
             eve_penalty=eve_penalty,
+            length_penalty=length_penalty,
+            completeness_bonus=completeness_bonus,
+            scov_nt=scov_nt,
+            scov_aa=scov_aa,
         )
         analysis += (f" Novelty: {novelty}"
                      + (f" ({', '.join(novelty_flags)})" if novelty_flags else "") + ".")
@@ -496,7 +636,64 @@ class HeuristicScorer:
                 weights={k: round(v, 4) for k, v in applied.items()},
                 penalty=penalty,
                 eve_penalty=eve_penalty,
+                length_penalty=length_penalty,
+                completeness_bonus=completeness_bonus,
+                scov_nt=scov_nt,
+                scov_aa=scov_aa,
             ),
             novelty=novelty,
             novelty_flags=novelty_flags,
         )
+
+
+def rescore_report(report: dict) -> bool:
+    """
+    Re-run ``HeuristicScorer`` in place over an exported ViralQuest JSON report
+    (used by ``--reload`` so older reports inherit the length-penalty and
+    completeness-bonus heuristic scoring model).
+
+    Preserves any existing ``eve_result`` annotations. Returns True if at least
+    one sequence's ``heuristic_output`` changed.
+    """
+    from viralquest.eves import reconstruct_sequences_from_report
+    from viralquest.exporter import _to_serializable
+
+    raw_seqs = report.get("sequences") or []
+    if not raw_seqs:
+        return False
+
+    seqs = reconstruct_sequences_from_report(report)
+    logger.disable("viralquest.score_heuristic")
+    try:
+        HeuristicScorer().score(seqs)
+    finally:
+        logger.enable("viralquest.score_heuristic")
+
+    seq_by_id = {s.id: s for s in seqs}
+    changed = False
+    for sd in raw_seqs:
+        obj = seq_by_id.get(sd.get("id", ""))
+        if obj is None or obj.heuristic_output is None:
+            continue
+        new_out = _to_serializable(obj.heuristic_output)
+        if sd.get("heuristic_output") != new_out:
+            sd["heuristic_output"] = new_out
+            changed = True
+
+    heur = [s for s in seqs if s.heuristic_output]
+    heur_scores = [s.heuristic_output.vq_score for s in heur]
+    ps = report.setdefault("pipeline_stats", {})
+    new_hstats = {
+        "present":   bool(heur),
+        "scored":    len(heur),
+        "viral":     sum(1 for s in heur if s.heuristic_output.classification in ("viral", "viral-known", "viral-unknown")),
+        "non_viral": sum(1 for s in heur if s.heuristic_output.classification == "non-viral"),
+        "avg_score": round(sum(heur_scores) / len(heur_scores), 1) if heur_scores else None,
+        "novelty":   {t: sum(1 for s in heur if s.heuristic_output.novelty == t)
+                      for t in NOVELTY_TIERS},
+    }
+    if ps.get("heuristic") != new_hstats:
+        ps["heuristic"] = new_hstats
+        changed = True
+
+    return changed

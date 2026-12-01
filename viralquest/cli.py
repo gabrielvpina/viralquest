@@ -1704,6 +1704,13 @@ def _reload_report(target: str, synteny: bool = True, email: str | None = None,
                 step_sum = round(sum(s.get("seconds") or 0.0 for s in steps), 2)
                 wf["total_seconds"] = round(max(float(wf.get("total_seconds") or 0.0), step_sum), 2)
         changed = True
+    else:
+        # Always re-apply the current HeuristicScorer model on --reload so older
+        # reports pick up length-penalty and completeness-bonus scoring updates.
+        from .score_heuristic import rescore_report
+        if rescore_report(report):
+            logger.info(f"--reload: heuristic scores recomputed ({len(report.get('sequences') or [])} sequence(s))")
+            changed = True
 
     if changed:
         ReportExporter.write(report, json_path)

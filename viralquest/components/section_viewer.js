@@ -744,8 +744,22 @@ function _heurColumn(h, safe) {
     ${_compBar('BLASTn', c.blastn, wt.blastn)}
     ${_compBar('BLASTx', c.blastx, wt.blastx)}
     ${_compBar('HMM',    c.hmm,    wt.hmm)}` : '';
+  const penParts = [];
+  if (c && c.length_penalty != null && c.length_penalty < 1) {
+    penParts.push(`length ×${c.length_penalty.toFixed(2)}`);
+  }
+  if (c && c.eve_penalty != null && c.eve_penalty < 1) {
+    penParts.push(`EVE ×${c.eve_penalty.toFixed(2)}`);
+  }
+  const penDetail = penParts.length ? ` (${penParts.join(' · ')})` : ' — see analysis';
   const penalty = (c && c.penalty != null && c.penalty < 1)
-    ? `<div class="vq-score-col__penalty">Score penalty ×${c.penalty.toFixed(2)} — see analysis</div>`
+    ? `<div class="vq-score-col__penalty">Score penalty ×${c.penalty.toFixed(2)}${penDetail}</div>`
+    : '';
+  const compBits = [];
+  if (c && c.scov_nt != null) compBits.push(`nt ${Math.round(c.scov_nt * 100)}%`);
+  if (c && c.scov_aa != null) compBits.push(`aa ${Math.round(c.scov_aa * 100)}%`);
+  const bonus = (c && c.completeness_bonus != null && c.completeness_bonus > 0)
+    ? `<div class="vq-score-col__bonus">Completeness bonus +${c.completeness_bonus.toFixed(1)}${compBits.length ? ` (${compBits.join(' · ')})` : ''}</div>`
     : '';
   return `
     <div class="vq-score-col">
@@ -761,6 +775,7 @@ function _heurColumn(h, safe) {
       ${_noveltyRow(h)}
       ${comps}
       ${penalty}
+      ${bonus}
       ${h.analysis ? `<div class="vq-score-col__analysis">${esc(h.analysis)}</div>` : ''}
     </div>`;
 }
@@ -2792,6 +2807,8 @@ function _heurInfoHTML() {
     ${_tipRow('', 'Single-evidence penalty ×0.7 when only one component is present (no corroboration).')}
     ${_tipRow('', 'False-positive penalty ×0.2 when the dominant BLASTn hit is non-viral at ≥90% identity and ≥80% coverage — this one also forces the <strong>non-viral</strong> class.')}
     ${_tipRow('', 'Host-genome EVE penalty (×0.15 to ×0.70) when --host-genome detects an alignment to the host genome; severe for high identity &amp; coverage and lighter (but still active) for weaker matches.')}
+    ${_tipRow('', 'Short-contig penalty (×0.55 to ×1.00) smoothly damps fragments shorter than 1,000 nt (log curve down to 250 nt) without altering classification or novelty.')}
+    ${_tipRow('', 'Completeness bonus (+0 to +12 pts, capped at 100) rewards exogenous viral contigs ≥1,000 nt that recover 30–85%+ of their viral BLASTn (nt) or BLASTx (aa) reference.')}
     ${_tipNote('Class: viral when viral evidence holds; non-viral when no viral evidence is present or the dominant BLASTn hit is non-viral. Distance to known viruses is given by the novelty tier.')}`;
 }
 

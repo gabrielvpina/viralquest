@@ -136,3 +136,171 @@ class TestScorerNovelty:
     def test_analysis_mentions_novelty(self):
         out = HeuristicScorer().score([seq_with(blastx=bx(96.0, coverage=10.0))])[0]
         assert "Novelty: variant (low-coverage)." in out.analysis
+
+
+# ---------------------------------------------------------------------------
+# Proposal A — length penalty, completeness bonus, and --reload rescoring
+# ---------------------------------------------------------------------------
+
+class TestLengthPenaltyAndCompletenessBonus:
+    def test_length_penalty_monotonic_and_plateau(self):
+        from viralquest.score_heuristic import LEN_PENALTY_MIN, _length_penalty
+
+        assert _length_penalty(0) == 1.0
+        assert _length_penalty(100) == pytest.approx(LEN_PENALTY_MIN)
+        assert _length_penalty(250) == pytest.approx(LEN_PENALTY_MIN)
+        vals = [_length_penalty(L) for L in (250, 350, 500, 750, 1000)]
+        assert vals == sorted(vals)
+        assert len(set(vals)) == len(vals)
+        assert _length_penalty(1000) == 1.0
+        assert _length_penalty(9500) == 1.0
+
+    def test_short_fragment_penalized_without_changing_class_or_novelty(self):
+        short_s = NucSequence(id="short_366", sequence="A" * 366)
+        short_s.is_viral = True
+        short_s.blastx_nr_hits.append(bx(78.0, coverage=95.0))
+
+        long_s = NucSequence(id="long_1500", sequence="A" * 1500)
+        long_s.is_viral = True
+        long_s.blastx_nr_hits.append(bx(78.0, coverage=95.0))
+
+        sc_short, sc_long = HeuristicScorer().score([short_s, long_s])
+        assert sc_short.classification == "viral"
+        assert sc_short.novelty == sc_long.novelty == "novel-species"
+        assert sc_short.components.length_penalty < 0.72
+        assert sc_long.components.length_penalty == 1.0
+        assert sc_short.components.completeness_bonus == 0.0
+        assert sc_short.vq_score < sc_long.vq_score
+        assert "Short-contig penalty" in sc_short.analysis
+
+    def test_completeness_bonus_rewards_near_complete_nt_and_aa_hits(self):
+        # Near-complete RNA genome (nt scov ~90%, aa scov ~91%)
+        near_full = NucSequence(id="full_rna", sequence="A" * 9200)
+        near_full.is_viral = True
+        hit_x = BlastxResult(
+            query_id="full_rna", subject_id="YP_1.1", subject_title="polyprotein [Test flavivirus]",
+            pct_identity=82.0, aln_length=2900, mismatches=500, gap_opens=5,
+            query_start=100, query_end=8800, subject_start=100, subject_end=3000,
+            e_value=1e-200, bit_score=4000.0, subject_length=3200,
+        )
+        hit_x.query_coverage = 94.0
+        near_full.blastx_nr_hits.append(hit_x)
+        near_full.blastn_hits.append(BlastnResult(
+            qseqid="full_rna", qlen=9200, slen=10000, qcovhsp=96, pident=86.0,
+            evalue=1e-200, bit_score=5000.0, stitle="Test flavivirus, complete genome",
+        ))
+
+        # Short 1.1 kb fragment of the same 10 kb genome → no bonus
+        frag = NucSequence(id="frag_1100", sequence="A" * 1100)
+        frag.is_viral = True
+        hit_xf = BlastxResult(
+            query_id="frag_1100", subject_id="YP_1.1", subject_title="polyprotein [Test flavivirus]",
+            pct_identity=82.0, aln_length=350, mismatches=60, gap_opens=1,
+            query_start=1, query_end=1050, subject_start=100, subject_end=450,
+            e_value=1e-80, bit_score=500.0, subject_length=3200,
+        )
+        hit_xf.query_coverage = 94.0
+        frag.blastx_nr_hits.append(hit_xf)
+        frag.blastn_hits.append(BlastnResult(
+            qseqid="frag_1100", qlen=1100, slen=10000, qcovhsp=96, pident=86.0,
+            evalue=1e-100, bit_score=800.0, stitle="Test flavivirus, complete genome",
+        ))
+
+        sc_full, sc_frag = HeuristicScorer().score([near_full, frag])
+        assert sc_full.components.completeness_bonus == pytest.approx(12.0)
+        assert sc_frag.components.completeness_bonus == 0.0
+        assert sc_full.vq_score > sc_frag.vq_score
+        assert "Completeness bonus" in sc_full.analysis
+
+    def test_dsdna_large_genome_gets_aa_completeness_bonus_without_penalty(self):
+        # 12 kb contig matching a 130 kb dsDNA genome (nt scov ~9%) but covering 92% of a 1000 aa protein
+        s = NucSequence(id="dsdna_12k", sequence="A" * 12000)
+        s.is_viral = True
+        hit_x = BlastxResult(
+            query_id="dsdna_12k", subject_id="YP_2.1", subject_title="major capsid protein [Giant baculovirus]",
+            pct_identity=75.0, aln_length=920, mismatches=200, gap_opens=2,
+            query_start=100, query_end=2860, subject_start=40, subject_end=960,
+            e_value=1e-150, bit_score=1200.0, subject_length=1000,
+        )
+        hit_x.query_coverage = 85.0
+        s.blastx_nr_hits.append(hit_x)
+        s.blastn_hits.append(BlastnResult(
+            qseqid="dsdna_12k", qlen=12000, slen=130000, qcovhsp=95, pident=80.0,
+            evalue=1e-120, bit_score=2000.0, stitle="Giant baculovirus, complete genome",
+        ))
+
+        sc = HeuristicScorer().score([s])[0]
+        assert sc.components.scov_nt < 0.15
+        assert sc.components.scov_aa >= 0.90
+        assert sc.components.completeness_bonus >= 8.0
+
+    def test_partial_short_ref_and_eve_never_get_bonus(self):
+        from viralquest.biodata import EveHit, EveResult
+
+        # Short partial reference in GenBank (slen 600 nt, "partial") → ignored
+        s_part = NucSequence(id="s_part", sequence="A" * 1500)
+        s_part.is_viral = True
+        s_part.blastn_hits.append(BlastnResult(
+            qseqid="s_part", qlen=1500, slen=600, qcovhsp=40, pident=95.0,
+            evalue=1e-80, bit_score=500.0, stitle="Some virus RdRp gene, partial cds",
+        ))
+        sc_p = HeuristicScorer().score([s_part])[0]
+        assert sc_p.components.scov_nt is None
+        assert sc_p.components.completeness_bonus == 0.0
+
+        # EVE contig >= 1000 nt with 95% nt ref coverage → bonus blocked because eve_penalty < 1
+        s_eve = NucSequence(id="s_eve", sequence="A" * 2000)
+        s_eve.is_viral = True
+        s_eve.blastn_hits.append(BlastnResult(
+            qseqid="s_eve", qlen=2000, slen=2100, qcovhsp=95, pident=92.0,
+            evalue=1e-150, bit_score=2000.0, stitle="Some virus, complete genome",
+        ))
+        s_eve.eve_result = EveResult(
+            status="EVE", best_coverage=90.0, best_identity=95.0,
+            best_evalue=1e-100, best_bit_score=1500.0, host_contig="chr1",
+            hits=[EveHit(
+                qseqid="s_eve", sseqid="chr1", stitle="chr1", qlen=2000, slen=50000,
+                pident=95.0, aln_length=1800, mismatches=90, gap_opens=0,
+                qstart=1, qend=1800, sstart=100, send=1899, strand="+",
+                qcovhsp=90.0, evalue=1e-100, bit_score=1500.0,
+            )],
+        )
+        sc_e = HeuristicScorer().score([s_eve])[0]
+        assert sc_e.components.eve_penalty < 1.0
+        assert sc_e.components.completeness_bonus == 0.0
+
+    def test_reload_rescores_old_json_preserving_eve_and_applying_new_score(self, tmp_path):
+        import json
+        from unittest.mock import patch
+        from viralquest import cli
+        from viralquest.exporter import ReportExporter
+
+        short_s = NucSequence(id="frag_350", sequence="ATGC" * 87 + "AT")  # 350 nt
+        short_s.is_viral = True
+        short_s.blastx_nr_hits.append(bx(85.0, coverage=95.0))
+        long_s = NucSequence(id="full_2000", sequence="ATGC" * 500)        # 2000 nt
+        long_s.is_viral = True
+        long_s.blastx_nr_hits.append(bx(85.0, coverage=95.0))
+        long_s.blastn_hits.append(BlastnResult(
+            qseqid="full_2000", qlen=2000, slen=2100, qcovhsp=95, pident=90.0,
+            evalue=1e-150, bit_score=2000.0, stitle="Test virus, complete genome",
+        ))
+
+        rep = ReportExporter(nr_run=True).export(nuc_seqs=[short_s, long_s], clusters=[], version="3.0.15")
+        # Simulate stale pre-Proposal-A scores
+        rep["sequences"][0]["heuristic_output"] = {"seq_id": "frag_350", "vq_score": 80, "classification": "viral"}
+        rep["sequences"][1]["heuristic_output"] = {"seq_id": "full_2000", "vq_score": 80, "classification": "viral"}
+        rep["synteny"] = {"references": {}, "clusters": []}
+
+        src = tmp_path / "sample_viralquest.json"
+        src.write_text(json.dumps(rep), encoding="utf-8")
+
+        with patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            cli._reload_report(str(src), synteny=False)
+
+        reloaded = json.loads(src.read_text(encoding="utf-8"))
+        by = {s["id"]: s["heuristic_output"] for s in reloaded["sequences"]}
+        assert by["frag_350"]["components"]["length_penalty"] < 0.70
+        assert by["frag_350"]["vq_score"] < 60
+        assert by["full_2000"]["components"]["completeness_bonus"] == pytest.approx(12.0)
+        assert by["full_2000"]["vq_score"] > by["frag_350"]["vq_score"]

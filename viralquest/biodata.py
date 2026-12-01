@@ -115,12 +115,20 @@ class BlastxResult:
     e_value: float
     bit_score: float
     subject_seq: str = ""       # full subject protein (DIAMOND full_sseq); "" when absent
+    subject_length: int = 0     # subject protein length in aa (DIAMOND slen); 0 when absent
     query_coverage: float = field(init=False, default=0.0)
     species: str = field(init=False, default="")
 
     def __post_init__(self):
         m = re.search(r'\[([^\[\]]+)\]\s*$', self.subject_title.strip())
         self.species = m.group(1) if m else ""
+        if self.subject_length <= 0 and self.subject_seq:
+            self.subject_length = len(self.subject_seq)
+
+    @property
+    def effective_subject_length(self) -> int:
+        """Subject protein length in aa, falling back to len(subject_seq)."""
+        return self.subject_length if self.subject_length > 0 else len(self.subject_seq)
 
     def compute_coverage(self, query_length: int) -> None:
         """
@@ -309,9 +317,12 @@ class ScoreComponents:
     blastx:  float | None       # None when no BLASTx hit is present
     hmm:     float | None       # None when no FILTER-database domain is present
     weights: dict[str, float]   # weights actually applied after renormalisation
-    penalty:     float = 1.0    # multiplicative factor applied after the weighted
-                                # sum (1.0 = none; < 1.0 = FP / single-ev / EVE damping)
-    eve_penalty: float = 1.0    # host-genome EVE component of penalty (1.0 = none)
+    penalty:            float = 1.0    # combined multiplicative dampers (1.0 = none)
+    eve_penalty:        float = 1.0    # host-genome EVE component of penalty (1.0 = none)
+    length_penalty:     float = 1.0    # short-contig (<1000 nt) component of penalty
+    completeness_bonus: float = 0.0    # additive bonus (+0..12 pts) for near-complete viral hits
+    scov_nt:            float | None = None  # aligned fraction of viral BLASTn subject (0..1)
+    scov_aa:            float | None = None  # aligned fraction of viral BLASTx subject (0..1)
 
 
 @dataclass(slots=True)

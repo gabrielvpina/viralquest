@@ -37,14 +37,14 @@ class DiamondRunner:
     """
     Runs diamond blastx in batches of up to `batch_size` sequences.
 
-    outfmt columns (14):
+    outfmt columns (15):
         qseqid sseqid stitle pident length mismatch gapopen
-        qstart qend sstart send evalue bitscore full_sseq
+        qstart qend sstart send evalue bitscore full_sseq slen
     """
 
     _OUTFMT = (
         "6 qseqid sseqid stitle pident length mismatch gapopen "
-        "qstart qend sstart send evalue bitscore full_sseq"
+        "qstart qend sstart send evalue bitscore full_sseq slen"
     )
 
     def __init__(
@@ -180,6 +180,8 @@ class DiamondOutputParser:
                 if len(row) < 13:
                     continue
                 try:
+                    sseq = row[13] if len(row) > 13 else ""
+                    slen = int(row[14]) if len(row) > 14 and row[14].strip() else len(sseq)
                     hits.append(BlastxResult(
                         query_id=row[0],
                         subject_id=row[1],
@@ -194,7 +196,8 @@ class DiamondOutputParser:
                         subject_end=int(row[10]),
                         e_value=float(row[11]),
                         bit_score=float(row[12]),
-                        subject_seq=row[13] if len(row) > 13 else "",
+                        subject_seq=sseq,
+                        subject_length=slen,
                     ))
                 except (ValueError, IndexError) as exc:
                     logger.warning(f"Skipping malformed row in {tsv_path.name}: {exc}")
