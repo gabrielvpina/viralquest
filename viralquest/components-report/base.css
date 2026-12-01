@@ -3329,6 +3329,8 @@ body {
   --vq-danger:        #d24a3d;
   --vq-eve:           #9333ea;
   --vq-eve-partial:   #c026d3;
+  --vq-aln-blastx:    #0e7490;
+  --vq-aln-blastn:    #4338ca;
 
   --vq-bg:            #f1f5fa;
   --vq-surface:       #ffffff;

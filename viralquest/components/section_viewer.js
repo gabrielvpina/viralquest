@@ -1644,9 +1644,9 @@ function _bestAlignTracks(seq) {
       alnUnit:  'aa',
       title:    bx.species || bx.subject_title || bx.subject_id || 'Best BLASTx hit',
       subjectId: bx.subject_id || '',
-      color:    'var(--vq-success)',
-      bg:       '#dcfce7',
-      stroke:   '#157347',
+      color:    'var(--vq-aln-blastx, #0e7490)',
+      bg:       '#cffafe',
+      stroke:   '#155e75',
     });
   }
 
@@ -1668,9 +1668,9 @@ function _bestAlignTracks(seq) {
       alnUnit:  'nt',
       title:    bn.stitle || bn.accession || 'Best BLASTn hit',
       subjectId: bn.accession || '',
-      color:    'var(--vq-accent)',
-      bg:       '#dbeafe',
-      stroke:   '#1a6cb8',
+      color:    'var(--vq-aln-blastn, #4338ca)',
+      bg:       '#e0e7ff',
+      stroke:   '#312e81',
     });
   }
 
@@ -2771,8 +2771,8 @@ function _mapInfoHTML(seq) {
     ${_tipRow('var(--vq-accent)',  'ORF (+) — arrow points 5′→3′ on the forward strand; ORFs are laned by reading frame.')}
     ${_tipRow('var(--vq-warning)', 'ORF (−) — arrow points 3′→5′ on the reverse strand.')}
     ${_tipRow('var(--vq-dom-1)',   'HMM domain — profile hit (RVDB / Vfam / Pfam / EggNOG) drawn inside its ORF; each target gets its own colour.')}
-    ${alns.some(t => t.key === 'blastx') ? _tipRow('var(--vq-success)', 'Best BLASTx — span of the top protein alignment (NR or RefSeq) on the contig; hover for identity, coverage and E-value.') : ''}
-    ${alns.some(t => t.key === 'blastn') ? _tipRow('var(--vq-accent)',  'Best BLASTn — span of the top nucleotide alignment on the contig; hover for identity, coverage and E-value.') : ''}
+    ${alns.some(t => t.key === 'blastx') ? _tipRow('var(--vq-aln-blastx, #0e7490)', 'Best BLASTx — span of the top protein alignment (NR or RefSeq) on the contig; hover for identity, coverage and E-value.') : ''}
+    ${alns.some(t => t.key === 'blastn') ? _tipRow('var(--vq-aln-blastn, #4338ca)', 'Best BLASTn — span of the top nucleotide alignment on the contig; hover for identity, coverage and E-value.') : ''}
     ${eve ? _tipRow('var(--vq-eve)', `Host genome (${VQ.esc(eve.status)}) — bottom bar marking the viral region aligned to the host genome; hover any HSP for identity and coverage.`) : ''}
     ${cov ? _tipRow(qual ? 'var(--vq-success)' : 'var(--vq-accent)',
         qual ? 'Read coverage — bar height is depth, bar colour is mean base quality (green Q≥30, amber Q20–29, red Q&lt;20).'
