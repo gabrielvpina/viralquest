@@ -220,7 +220,7 @@ function _initRunTab(report) {
     if (salmon.present) _renderSalmonChart(salmon);
   };
   draw();
-  _redrawOnResize(el, draw);
+  _redrawOnResize(el, () => { draw(); if (hasWf) _renderWorkflow(wf); });
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -345,40 +345,92 @@ function _workflowCardHtml(wf, version) {
     </div>`;
 }
 
+let _wfActiveKey = null;
+
 function _renderWorkflow(wf) {
   const wrap = document.getElementById('stats-workflow-flow');
   if (!wrap) return;
   const esc   = VQ.esc;
   const steps = wf.steps || [];
   const total = wf.total_seconds || steps.reduce((a, s) => a + (s.seconds || 0), 0);
+  if (!steps.length) return;
 
-  // ── Scroll-free responsive step grid ─────────────────────────────────
-  const cardsHtml = steps.map((s, idx) => {
-    const st     = _WF_STATUS[s.status] || _WF_STATUS.done;
-    const isSkip = s.status === 'skipped';
-    const pct    = (!isSkip && s.seconds != null && total > 0)
-      ? Math.max(0, Math.min(100, (s.seconds / total) * 100))
-      : 0;
-    const glyph  = isSkip ? '–' : st.glyph;
-    const num    = String(idx + 1).padStart(2, '0');
-    const name   = _WF_SHORT[s.key] || s.label || s.key;
-    const dur    = isSkip ? 'skipped' : _fmtDur(s.seconds);
-    return `
-      <button type="button" class="vq-wf-step vq-wf-step--${esc(s.status)}"
-              data-wf-key="${esc(s.key)}" aria-pressed="false">
-        <span class="vq-wf-step__top">
-          <span class="vq-wf-step__num">${num}</span>
-          <span class="vq-wf-step__dot vq-wf-step__dot--${esc(s.status)}" aria-hidden="true">${glyph}</span>
-        </span>
-        <span class="vq-wf-step__name" title="${esc(s.label || name)}">${esc(name)}</span>
-        <span class="vq-wf-step__dur">${esc(dur)}</span>
-        <span class="vq-wf-step__bar" aria-hidden="true">
-          <span style="width:${pct.toFixed(1)}%"></span>
-        </span>
-      </button>`;
+  // ── Continuous scroll-free multi-row connected stepper ───────────────
+  // Split steps into balanced horizontal rows so every row fits without
+  // horizontal scrolling and no awkward single-step orphan wraps below.
+  const availW    = Math.max(wrap.clientWidth || 0, 320);
+  const maxPerRow = Math.max(2, Math.min(steps.length, Math.floor(availW / 118)));
+  const numRows   = Math.ceil(steps.length / maxPerRow);
+  const perRow    = Math.ceil(steps.length / numRows);
+
+  const rows = [];
+  for (let i = 0; i < steps.length; i += perRow) {
+    rows.push(steps.slice(i, i + perRow).map((s, j) => ({ s, idx: i + j })));
+  }
+
+  const rowsHtml = rows.map((row, ri) => {
+    const isLastRow = ri === rows.length - 1;
+    const cols = rows[0].length;   // keep uniform column widths across rows
+    const cells = row.map(({ s, idx }, ci) => {
+      const st     = _WF_STATUS[s.status] || _WF_STATUS.done;
+      const isSkip = s.status === 'skipped';
+      const isFirstGlobal = idx === 0;
+      const isLastGlobal  = idx === steps.length - 1;
+      const isRowStart    = ci === 0;
+      const isRowEnd      = ci === row.length - 1;
+      const pct    = (!isSkip && s.seconds != null && total > 0)
+        ? Math.max(0, Math.min(100, (s.seconds / total) * 100))
+        : 0;
+      const glyph  = isSkip ? '–' : st.glyph;
+      const num    = String(idx + 1).padStart(2, '0');
+      const name   = _WF_SHORT[s.key] || s.label || s.key;
+      const dur    = isSkip ? 'skipped' : _fmtDur(s.seconds);
+
+      const prevStep = idx > 0 ? steps[idx - 1] : null;
+      const nextStep = idx < steps.length - 1 ? steps[idx + 1] : null;
+      const leftCls  = isFirstGlobal ? 'vq-wf-rail--none'
+                     : (isSkip || (prevStep && prevStep.status === 'skipped')) ? 'vq-wf-rail--dashed'
+                     : `vq-wf-rail--${s.status}`;
+      const rightCls = isLastGlobal ? 'vq-wf-rail--none'
+                     : (isSkip || (nextStep && nextStep.status === 'skipped')) ? 'vq-wf-rail--dashed'
+                     : `vq-wf-rail--${nextStep ? nextStep.status : s.status}`;
+
+      const cls = [
+        'vq-wf-step',
+        `vq-wf-step--${esc(s.status)}`,
+        isFirstGlobal ? 'vq-wf-step--first' : '',
+        isLastGlobal  ? 'vq-wf-step--last'  : '',
+        isRowStart && !isFirstGlobal ? 'vq-wf-step--row-in'  : '',
+        isRowEnd   && !isLastRow     ? 'vq-wf-step--row-out' : '',
+      ].filter(Boolean).join(' ');
+
+      return `
+        <button type="button" class="${cls}" data-wf-key="${esc(s.key)}" aria-pressed="false">
+          <span class="vq-wf-track" aria-hidden="true">
+            <span class="vq-wf-rail vq-wf-rail--l ${leftCls}"></span>
+            <span class="vq-wf-node-dot vq-wf-node-dot--${esc(s.status)}">${glyph}</span>
+            <span class="vq-wf-rail vq-wf-rail--r ${rightCls}"></span>
+            ${!isLastGlobal && !isRowEnd ? `
+              <svg class="vq-wf-arrow" width="10" height="10" viewBox="0 0 12 12" fill="none"
+                   stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 2 8 6 4 10"/>
+              </svg>` : ''}
+            ${isRowEnd && !isLastRow ? `<span class="vq-wf-wrap-arrow" title="Continues on next row">↴</span>` : ''}
+          </span>
+          <span class="vq-wf-step__card">
+            <span class="vq-wf-step__num">${num}</span>
+            <span class="vq-wf-step__name" title="${esc(s.label || name)}">${esc(name)}</span>
+            <span class="vq-wf-step__dur">${esc(dur)}</span>
+            <span class="vq-wf-step__bar" aria-hidden="true">
+              <span style="width:${pct.toFixed(1)}%"></span>
+            </span>
+          </span>
+        </button>`;
+    }).join('');
+    return `<div class="vq-wf-row" style="--wf-cols:${cols}">${cells}</div>`;
   }).join('');
 
-  wrap.innerHTML = `<div class="vq-wf-grid">${cardsHtml}</div>`;
+  wrap.innerHTML = `<div class="vq-wf-chain">${rowsHtml}</div>`;
 
   wrap.querySelectorAll('.vq-wf-step').forEach(btn => {
     const s = steps.find(x => x.key === btn.dataset.wfKey);
@@ -428,6 +480,7 @@ function _renderWorkflow(wf) {
   function select(key) {
     const s = steps.find(x => x.key === key);
     if (!s || !detail) return;
+    _wfActiveKey = key;
     wrap.querySelectorAll('.vq-wf-step').forEach(el => {
       const active = el.dataset.wfKey === key;
       el.classList.toggle('is-selected', active);
@@ -438,7 +491,7 @@ function _renderWorkflow(wf) {
         seg.classList.toggle('is-selected', seg.dataset.wfKey === key);
       });
     }
-    const rows = Object.entries(s.details || {});
+    const rowsDet = Object.entries(s.details || {});
     detail.innerHTML = `
       <div class="vq-wf-detail__head">
         <div class="vq-wf-detail__title">${esc(s.label)}</div>
@@ -448,9 +501,9 @@ function _renderWorkflow(wf) {
           : ''}
       </div>
       ${s.message ? `<div class="vq-wf-detail__msg vq-wf-detail__msg--${s.status}">${esc(s.message)}</div>` : ''}
-      ${rows.length ? `
+      ${rowsDet.length ? `
         <div class="vq-wf-detail__grid">
-          ${rows.map(([k, v]) => _miniRow(k,
+          ${rowsDet.map(([k, v]) => _miniRow(k,
               esc(typeof v === 'number' ? v.toLocaleString() : String(v ?? '—')))).join('')}
         </div>` : ''}`;
   }
@@ -458,11 +511,12 @@ function _renderWorkflow(wf) {
   document.querySelectorAll('#stats-workflow-card .vq-wf-issue').forEach(btn =>
     btn.addEventListener('click', () => select(btn.dataset.wfKey)));
 
-  // Open on the first problem, otherwise on the slowest step.
-  const first = steps.find(s => s.status === 'error')
-             || steps.find(s => s.status === 'partial')
-             || (timed.length ? timed.reduce((a, s) => (s.seconds > a.seconds ? s : a)) : steps[0]);
-  if (first) select(first.key);
+  // Preserve current selection across resizes; otherwise open on first issue or slowest step.
+  const initial = (_wfActiveKey && steps.find(s => s.key === _wfActiveKey))
+               || steps.find(s => s.status === 'error')
+               || steps.find(s => s.status === 'partial')
+               || (timed.length ? timed.reduce((a, s) => (s.seconds > a.seconds ? s : a)) : steps[0]);
+  if (initial) select(initial.key);
 }
 
 // ────────────────────────────────────────────────────────────────────────
