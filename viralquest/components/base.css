@@ -3613,6 +3613,27 @@ body {
   font-weight: 500;
 }
 
+.tax-atlas-head {
+  align-items: center;
+  gap: 10px 14px;
+}
+.tax-atlas-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.tax-restore-btn {
+  border-color: #f59e0b !important;
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  font-weight: 600 !important;
+}
+.tax-restore-btn:hover {
+  background: #fde68a !important;
+}
+
 .tax-atlas-body {
   padding: 14px 16px 16px !important;
   justify-content: flex-start !important;
@@ -3628,10 +3649,24 @@ body {
 .tax-atlas-svg .tax-ribbon:hover {
   opacity: .72;
 }
-.tax-atlas-svg .tax-row-label:hover rect {
+.tax-atlas-svg .tax-row-label:hover rect:first-of-type {
   fill: var(--vq-accent-subtle);
 }
 .tax-atlas-svg .tax-row-label:hover text:first-of-type {
   fill: var(--vq-accent-dark);
+}
+.tax-atlas-svg .tax-row-remove {
+  opacity: .42;
+  transition: opacity .14s ease;
+}
+.tax-atlas-svg .tax-row-remove:hover {
+  opacity: 1;
+}
+.tax-atlas-svg .tax-row-remove:hover circle {
+  fill: #fee2e2;
+  stroke: #ef4444;
+}
+.tax-atlas-svg .tax-row-remove:hover line {
+  stroke: #dc2626;
 }
 

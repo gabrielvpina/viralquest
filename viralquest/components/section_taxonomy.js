@@ -367,6 +367,7 @@ let _ctx = {
   hasTpm: false,
   hasReads: false,
   hasClusters: false,
+  hasEve: false,
   groupColors: new Map(),
 };
 
@@ -377,10 +378,14 @@ let _st = {
   sortBy: 'taxonomy',     // 'taxonomy' | 'vq' | 'quant'
   genome: 'all',
   family: 'all',
+  eve: 'all',             // 'all' | 'exogenous' | 'any' | 'consensus' | 'conflict'
+  minVq: 0,               // 0 | 25 | 45 | 70
   limit: 40,              // 25 | 40 | 80 | 0 (all)
   scaleMode: 'smart',     // 'smart' | 'linear' | 'fit'
+  orfMode: 'clean',       // 'clean' | 'annotated' | 'all'
   minSamples: 1,          // multi-sample only (1 = all, 2 = ≥2 samples)
   q: '',
+  hiddenIds: new Set(),   // manually removed row IDs
 };
 
 let _rowsCache = [];      // currently displayed rows (for CSV export)
@@ -457,6 +462,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
 
   const hasQuant = hasRpm || hasTpm || hasReads;
   const hasClusters = clusters.length > 0;
+  const hasEve = sequences.some(s => _seqEveInfo(s).status !== 'none');
   const syntenyRefs = Object.assign(
     {},
     report.synteny_references || {},
@@ -476,6 +482,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
     hasTpm,
     hasReads,
     hasClusters,
+    hasEve,
     groupColors: new Map(),
   };
 
@@ -487,10 +494,14 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
     sortBy: 'taxonomy',
     genome: 'all',
     family: 'all',
+    eve: 'all',
+    minVq: 0,
     limit: 40,
     scaleMode: 'smart',
+    orfMode: 'clean',
     minSamples: 1,
     q: '',
+    hiddenIds: new Set(),
   };
 
   _renderShell(el);
@@ -623,6 +634,34 @@ function _computeRowQuant(seqs) {
   };
 }
 
+function _seqEveInfo(seq) {
+  const ev = seq && seq.eve_result && (seq.eve_result.hits || []).length ? seq.eve_result : null;
+  if (!ev) return { status: 'none', host: '', id: null, cov: null };
+  return {
+    status: ev.status || 'EVE-partial',
+    host:   ev.host_contig || ev.hits?.[0]?.sseqid || '',
+    id:     ev.best_identity ?? ev.hits?.[0]?.pident ?? null,
+    cov:    ev.best_coverage ?? ev.hits?.[0]?.qcovhsp ?? null,
+  };
+}
+
+function _rowEveInfo(members) {
+  const infos = (members || []).map(_seqEveInfo);
+  const nEveFull = infos.filter(x => x.status === 'EVE').length;
+  const nEvePartial = infos.filter(x => x.status === 'EVE-partial').length;
+  const nEve = nEveFull + nEvePartial;
+  const nExo = infos.length - nEve;
+  const status = nEve === 0 ? 'none'
+    : nExo > 0 ? 'conflict'
+    : nEveFull === infos.length ? 'eve'
+    : 'eve-partial';
+  const firstHit = infos.find(x => x.status !== 'none');
+  return {
+    status, nEve, nEveFull, nEvePartial, nExo,
+    host: firstHit ? firstHit.host : '',
+  };
+}
+
 function _buildAllRows() {
   const seqByKey = new Map();
   _ctx.sequences.forEach(s => {
@@ -710,11 +749,13 @@ function _buildAllRows() {
     const l1 = _level1Value(g.tax);
     const l2 = g.tax.family;
     const l3 = _st.groupBy === 'family' ? '' : g.tax.genus;
+    const eve = _rowEveInfo(g.members);
     return {
       ...g,
       l1, l2, l3,
       bestVq,
       jumpId,
+      eve,
       nContigs: g.members.length,
       quant,
       metricVal: quant.total[_st.metric],
@@ -725,11 +766,20 @@ function _buildAllRows() {
 function _filterAndSortRows(allRows) {
   const q = _st.q;
   let rows = allRows.filter(r => {
+    if (_st.hiddenIds.has(r.id)) return false;
     if (_st.genome !== 'all' && r.tax.genome !== _st.genome) return false;
     if (_st.family !== 'all' && r.tax.family !== _st.family) return false;
+    if (_st.minVq > 0 && (r.bestVq == null || r.bestVq < _st.minVq)) return false;
+    if (_st.eve !== 'all') {
+      const es = r.eve.status;
+      if (_st.eve === 'exogenous' && es !== 'none') return false;
+      if (_st.eve === 'any' && es === 'none') return false;
+      if (_st.eve === 'consensus' && es !== 'eve' && es !== 'eve-partial') return false;
+      if (_st.eve === 'conflict' && es !== 'conflict') return false;
+    }
     if (_ctx.multi && _st.minSamples > 1 && r.quant.nSamples < _st.minSamples) return false;
     if (q) {
-      const hay = `${r.label} ${r.subLabel} ${r.l1} ${r.tax.family} ${r.tax.genus} ${r.tax.species} ${r.best.id}`.toLowerCase();
+      const hay = `${r.label} ${r.subLabel} ${r.l1} ${r.tax.family} ${r.tax.genus} ${r.tax.species} ${r.best.id} ${r.eve.status}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -869,6 +919,15 @@ function _renderShell(el) {
                 <button class="vq-toggle__btn" type="button" data-scale="fit" title="Normalize each contig to full track width to inspect dense/large genomes">Fit width</button>
               </div>
             </div>
+
+            <div class="tax-ctrl-box">
+              <span class="vq-filter-field__label">ORF display</span>
+              <div class="vq-toggle" id="tax-orfmode" role="tablist" aria-label="ORF display mode">
+                <button class="vq-toggle__btn active" type="button" data-orfmode="clean" title="Suppress overlapping antisense ORFs and condense unannotated ORFs on dense genomes">Clean</button>
+                <button class="vq-toggle__btn" type="button" data-orfmode="annotated" title="Show only synteny- and HMM-annotated viral genes (longest ORF fallback if none)">Annotated</button>
+                <button class="vq-toggle__btn" type="button" data-orfmode="all" title="Show all predicted ORFs">All</button>
+              </div>
+            </div>
           </div>
 
           <div class="tax-controls__filters">
@@ -896,6 +955,28 @@ function _renderShell(el) {
                 ${families.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}
               </select>
             </div>
+
+            <div class="vq-filter-field tax-filter-field" data-tax-field="minVq">
+              <label class="vq-filter-field__label" for="tax-minvq">Min VQ-score</label>
+              <select class="vq-select tax-select" id="tax-minvq">
+                <option value="0">All scores</option>
+                <option value="25">≥ 25 (moderate+)</option>
+                <option value="45">≥ 45 (high+)</option>
+                <option value="70">≥ 70 (very high)</option>
+              </select>
+            </div>
+
+            ${_ctx.hasEve ? `
+            <div class="vq-filter-field tax-filter-field" data-tax-field="eve">
+              <label class="vq-filter-field__label" for="tax-eve">EVE status</label>
+              <select class="vq-select tax-select" id="tax-eve">
+                <option value="all">All (incl. EVEs)</option>
+                <option value="exogenous">Exogenous only (hide EVEs)</option>
+                <option value="any">With EVE hits</option>
+                <option value="consensus">EVE only (consensus)</option>
+                <option value="conflict">EVE conflict (mixed)</option>
+              </select>
+            </div>` : ''}
 
             <div class="vq-filter-field tax-filter-field" data-tax-field="sortBy">
               <label class="vq-filter-field__label" for="tax-sort">Order within taxon</label>
@@ -935,10 +1016,16 @@ function _renderShell(el) {
       </div>
 
       <div class="vq-chart-card tax-atlas-card" style="min-height:auto">
-        <div class="vq-chart-card__head">
+        <div class="vq-chart-card__head tax-atlas-head">
           <div>
             <div class="vq-chart-card__title" id="tax-atlas-title">Virome Taxonomy Atlas</div>
-            <div class="vq-chart-card__sub" id="tax-atlas-sub">Click any row or genome diagram to inspect the best-VQ contig in Sequence Viewer · click any family/genome bar to filter</div>
+            <div class="vq-chart-card__sub" id="tax-atlas-sub">Click any row or genome to inspect in Sequence Viewer · use × at right of a row to exclude it from the figure</div>
+          </div>
+          <div class="tax-atlas-actions">
+            <button class="vq-btn vq-btn--sm tax-restore-btn" type="button" id="tax-restore-hidden" hidden></button>
+            <button class="vq-btn vq-btn--sm" type="button" id="tax-btn-svg" title="Export the entire figure as a publication-ready SVG vector">Export SVG</button>
+            <button class="vq-btn vq-btn--sm" type="button" id="tax-btn-png" title="Export the entire figure as a high-resolution PNG image">Export PNG</button>
+            <button class="vq-btn vq-btn--sm vq-btn--ghost" type="button" id="tax-btn-csv" title="Export displayed rows as CSV">CSV</button>
           </div>
         </div>
         <div class="vq-chart-card__body tax-atlas-body">
@@ -975,6 +1062,14 @@ function _wireControls(el) {
     });
   });
 
+  el.querySelectorAll('#tax-orfmode [data-orfmode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _st.orfMode = btn.dataset.orfmode;
+      el.querySelectorAll('#tax-orfmode [data-orfmode]').forEach(b => b.classList.toggle('active', b === btn));
+      _drawAtlas();
+    });
+  });
+
   const bindSel = (id, key, cast = String) => {
     document.getElementById(id)?.addEventListener('change', e => {
       _st[key] = cast(e.target.value);
@@ -984,6 +1079,8 @@ function _wireControls(el) {
   bindSel('tax-hierarchy', 'hierarchy');
   bindSel('tax-genome', 'genome');
   bindSel('tax-family', 'family');
+  bindSel('tax-minvq', 'minVq', Number);
+  bindSel('tax-eve', 'eve');
   bindSel('tax-sort', 'sortBy');
   bindSel('tax-minsamples', 'minSamples', Number);
   bindSel('tax-limit', 'limit', Number);
@@ -993,18 +1090,28 @@ function _wireControls(el) {
     _rerender();
   });
 
+  document.getElementById('tax-restore-hidden')?.addEventListener('click', () => {
+    _st.hiddenIds.clear();
+    _rerender();
+  });
+
   document.getElementById('tax-reset')?.addEventListener('click', () => {
     _st.hierarchy = 'genome';
     _st.genome = 'all';
     _st.family = 'all';
+    _st.minVq = 0;
+    _st.eve = 'all';
     _st.sortBy = 'taxonomy';
     _st.minSamples = 1;
     _st.limit = 40;
     _st.q = '';
+    _st.hiddenIds.clear();
     const setVal = (id, val) => { const n = document.getElementById(id); if (n) n.value = String(val); };
     setVal('tax-hierarchy', 'genome');
     setVal('tax-genome', 'all');
     setVal('tax-family', 'all');
+    setVal('tax-minvq', 0);
+    setVal('tax-eve', 'all');
     setVal('tax-sort', 'taxonomy');
     setVal('tax-minsamples', 1);
     setVal('tax-limit', 40);
@@ -1012,7 +1119,13 @@ function _wireControls(el) {
     _rerender();
   });
 
-  // Export menu
+  // Direct Atlas header export buttons (full plot, excluding interactive × buttons)
+  document.getElementById('tax-btn-svg')?.addEventListener('click', () => _exportTaxonomyPlot('svg'));
+  document.getElementById('tax-btn-png')?.addEventListener('click', () => _exportTaxonomyPlot('png'));
+  document.getElementById('tax-btn-csv')?.addEventListener('click', () =>
+    VQ.downloadText(_buildCsv(_rowsCache), 'viralquest_taxonomy.csv'));
+
+  // Section header Export menu
   const exportMenu = document.getElementById('tax-export-menu');
   const exportTog  = exportMenu?.querySelector('[data-menu-toggle]');
   exportTog?.addEventListener('click', e => {
@@ -1029,12 +1142,9 @@ function _wireControls(el) {
       const fmt = item.dataset.fmt;
       if (fmt === 'csv') {
         VQ.downloadText(_buildCsv(_rowsCache), 'viralquest_taxonomy.csv');
-        return;
+      } else {
+        _exportTaxonomyPlot(fmt);
       }
-      const svg = document.querySelector('#tax-atlas-wrap svg');
-      if (!svg) return;
-      if (fmt === 'png') VQ.exportPNG(svg, 'viralquest_taxonomy.png');
-      else               VQ.exportSVG(svg, 'viralquest_taxonomy.svg');
     });
   });
 }
@@ -1046,12 +1156,15 @@ function _syncFilterChrome(shown, totalMatching, totalAll) {
     hierarchy:  _st.hierarchy !== 'genome',
     genome:     _st.genome !== 'all',
     family:     _st.family !== 'all',
+    minVq:      _st.minVq > 0,
+    eve:        _st.eve !== 'all',
     sortBy:     _st.sortBy !== 'taxonomy',
     minSamples: _st.minSamples !== 1,
     limit:      _st.limit !== 40,
     q:          Boolean(_st.q),
   };
-  const nActive = Object.values(activeFlags).filter(Boolean).length;
+  const nHidden = _st.hiddenIds.size;
+  const nActive = Object.values(activeFlags).filter(Boolean).length + (nHidden > 0 ? 1 : 0);
   Object.entries(activeFlags).forEach(([k, on]) => {
     const field = document.querySelector(`.tax-controls [data-tax-field="${k}"]`);
     if (field) field.classList.toggle('is-active', on);
@@ -1060,8 +1173,14 @@ function _syncFilterChrome(shown, totalMatching, totalAll) {
   if (readout) {
     const unitName = { clusters: 'clusters', species: 'species', genus: 'genera', family: 'families', contigs: 'contigs' }[_st.groupBy] || 'rows';
     const trunc = shown < totalMatching ? ` (top ${shown} of ${totalMatching})` : '';
-    readout.textContent = `${shown} / ${totalAll} ${unitName}${trunc}`;
+    const hidTxt = nHidden ? ` · ${nHidden} removed` : '';
+    readout.textContent = `${shown} / ${totalAll} ${unitName}${trunc}${hidTxt}`;
     readout.classList.toggle('is-filtered', nActive > 0 || shown < totalAll);
+  }
+  const restoreBtn = document.getElementById('tax-restore-hidden');
+  if (restoreBtn) {
+    restoreBtn.hidden = nHidden === 0;
+    if (nHidden > 0) restoreBtn.textContent = `Restore ${nHidden} removed`;
   }
   const resetBtn = document.getElementById('tax-reset');
   if (resetBtn) resetBtn.disabled = nActive === 0;
@@ -1152,15 +1271,18 @@ function _drawAtlas() {
   const SANKEY_GAP1 = showGenusCol ? 104 : 136; // space for Family label pill
   const SANKEY_GAP2 = showGenusCol ? 104 : 0;   // space for Genus label pill
   const ROW_LBL_W = _st.groupBy === 'clusters' ? 168 : 158;
+  const hasVisibleEve = rows.some(r => r.eve && r.eve.status !== 'none');
+  const EVE_COL_W = hasVisibleEve ? 54 : 0;
 
   const xL1 = L1_LBL_W;
   const xL2 = xL1 + BAR_W + SANKEY_GAP1;
   const xL3 = showGenusCol ? (xL2 + BAR_W + SANKEY_GAP2) : xL2;
   const xEnd = xL3 + BAR_W;
   const xRowLbl = xEnd + 10;
+  const xEveCol = xRowLbl + ROW_LBL_W + 6;
 
   // Center panel: Quantification + Best VQ-score
-  const xQuantStart = xRowLbl + ROW_LBL_W + 14;
+  const xQuantStart = xEveCol + EVE_COL_W + 12;
   let quantW = 0;
   let cellW = 0;
   const cellGap = 3;
@@ -1176,15 +1298,19 @@ function _drawAtlas() {
   const VQ_COL_W = 46;
   const xVq = _ctx.hasQuant ? (xQuantStart + quantW + 12) : xQuantStart;
 
-  // Right panel: ORF & HMM domain architecture
-  const xOrfStart = xVq + VQ_COL_W + 22;
-  const PAD_R = 20;
+  // Right panel: ORF & HMM domain architecture + interactive remove gutter
+  const xOrfStart = xVq + VQ_COL_W + 20;
+  const REMOVE_GUTTER = 26;
+  const PAD_R = 14 + REMOVE_GUTTER;
   const orfW = Math.max(240, W_AVAIL - xOrfStart - PAD_R);
   const W = xOrfStart + orfW + PAD_R;
+  const exportW = W - REMOVE_GUTTER;
 
   const svg = d3.create('svg')
     .attr('class', 'vq-genome-svg tax-atlas-svg')
     .attr('viewBox', `0 0 ${W} ${H}`)
+    .attr('data-export-w', exportW)
+    .attr('data-export-h', H)
     .attr('width', W)
     .attr('height', H)
     .style('width', W > W_AVAIL ? `${W}px` : '100%')
@@ -1209,8 +1335,9 @@ function _drawAtlas() {
   if (showGenusCol) drawColHead((xL2 + BAR_W + xL3) / 2, 'Genus', 'middle');
   const unitTitle = { clusters: 'Cluster', species: 'Species', genus: 'Genus', family: 'Family', contigs: 'Contig' }[_st.groupBy];
   drawColHead(xRowLbl, unitTitle, 'start');
+  if (hasVisibleEve) drawColHead(xEveCol + EVE_COL_W / 2, 'EVE', 'middle');
   drawColHead(xVq + VQ_COL_W / 2, 'Best VQ', 'middle');
-  drawColHead(xOrfStart, 'Best-VQ Contig ORF & Domain Architecture', 'start');
+  drawColHead(xOrfStart, 'Best-VQ Contig ORF & Gene Architecture', 'start');
 
   // Sample / Metric header for Quantification panel
   if (_ctx.hasQuant) {
@@ -1484,6 +1611,34 @@ function _drawAtlas() {
         .attr('fill', '#0f172a')
         .text(mainTxt);
     }
+
+    // Dedicated EVE status pill badge when present on this row
+    if (hasVisibleEve && r.eve && r.eve.status !== 'none') {
+      const es = r.eve.status;
+      const pillSpec = es === 'conflict'
+        ? { txt: '⚠ EVE', bg: '#fef3c7', fg: '#9b4d09', bd: '#a855f7' }
+        : es === 'eve'
+          ? { txt: 'EVE', bg: '#f3e8ff', fg: '#6b21a8', bd: '#c084fc' }
+          : { txt: 'EVE-p', bg: '#f5f3ff', fg: '#7c3aed', bd: '#ddd6fe' };
+      const pw = Math.min(EVE_COL_W - 2, pillSpec.txt.length * 6.2 + 12);
+      const ph = 17;
+      const px = xEveCol + (EVE_COL_W - pw) / 2;
+      const py = rr.ym - ph / 2;
+      gRow.append('rect')
+        .attr('x', px).attr('y', py)
+        .attr('width', pw).attr('height', ph)
+        .attr('rx', 8.5)
+        .attr('fill', pillSpec.bg)
+        .attr('stroke', pillSpec.bd)
+        .attr('stroke-width', 1);
+      gRow.append('text')
+        .attr('x', px + pw / 2).attr('y', rr.ym + 3.4)
+        .attr('text-anchor', 'middle')
+        .attr('font-size', 9.2)
+        .attr('font-weight', 700)
+        .attr('fill', pillSpec.fg)
+        .text(pillSpec.txt);
+    }
   });
 
   // ── 2. QUANTIFICATION PANEL + BEST VQ-SCORE ──────────────────────────────
@@ -1681,17 +1836,18 @@ function _drawAtlas() {
         .attr('stroke', '#334155').attr('stroke-width', 1.4);
     }
 
-    // Resolve synteny genes + ORFs (suppresses antisense shadow ORFs when synteny exists)
+    // Resolve synteny genes + apply selected ORF decluttering mode (clean / annotated / all)
     const synInfo = _syntenyInfoForSeq(seq);
-    const displayOrfs = synInfo.displayOrfs;
+    const orfSel = _selectOrfsForDisplay(synInfo, _st.orfMode);
+    const displayOrfs = orfSel.items;
     const dense = displayOrfs.length > 15;
     const minOrfPx = dense ? 1.6 : 3.8;
     const strokeW = dense ? 0.65 : 1.0;
 
-    // Draw z-order: unannotated first, then HMM-annotated, then synteny-annotated on top
+    // Draw z-order: condensed/unannotated first, then HMM-annotated, then synteny-annotated on top
     const drawOrder = [...displayOrfs].sort((a, b) => {
-      const pa = (a.synGene ? 2 : 0) + ((a.orf.domains || []).length ? 1 : 0);
-      const pb = (b.synGene ? 2 : 0) + ((b.orf.domains || []).length ? 1 : 0);
+      const pa = a.condensed ? -1 : ((a.synGene ? 2 : 0) + ((a.orf.domains || []).length ? 1 : 0));
+      const pb = b.condensed ? -1 : ((b.synGene ? 2 : 0) + ((b.orf.domains || []).length ? 1 : 0));
       if (pa !== pb) return pa - pb;
       return (b.eNt - b.sNt) - (a.eNt - a.sNt);
     });
@@ -1700,20 +1856,13 @@ function _drawAtlas() {
     const labelCandidates = [];
 
     drawOrder.forEach(item => {
-      const { orf, sNt, eNt, synGene, rev } = item;
+      const { orf, sNt, eNt, synGene, rev, condensed } = item;
       const ox0 = xOrfStart + gScale.mapNt(sNt, seqLen);
       const ox1 = xOrfStart + gScale.mapNt(eNt, seqLen);
       const ox = ox0;
-      const ow = Math.max(minOrfPx, ox1 - ox0);
+      const ow = Math.max(condensed ? 1.2 : minOrfPx, ox1 - ox0);
       const cat = _classifyOrf(orf, synGene);
       const sty = ORF_CAT[cat];
-
-      const tip = ow >= 5.5 ? Math.min(6, ow * 0.34) : 0;
-      const pts = tip > 0
-        ? (!rev
-            ? `${ox},${yTop} ${ox + ow - tip},${yTop} ${ox + ow},${cy} ${ox + ow - tip},${yBot} ${ox},${yBot}`
-            : `${ox + ow},${yTop} ${ox + tip},${yTop} ${ox},${cy} ${ox + tip},${yBot} ${ox + ow},${yBot}`)
-        : `${ox},${yTop} ${ox + ow},${yTop} ${ox + ow},${yBot} ${ox},${yBot}`;
 
       const gOrf = gSeq.append('g')
         .on('mousemove', evt => {
@@ -1721,6 +1870,26 @@ function _drawAtlas() {
           VQ.tooltipShow(_orfTooltip(r, seq, orf, cat, synGene), evt);
         })
         .on('mouseleave', VQ.tooltipHide);
+
+      // Condensed unannotated hypothetical ORFs on dense genomes render as clean subtle ticks
+      if (condensed) {
+        const tickH = 5.5;
+        gOrf.append('rect')
+          .attr('x', ox).attr('y', cy - tickH / 2)
+          .attr('width', ow).attr('height', tickH)
+          .attr('rx', 1)
+          .attr('fill', '#e2e8f0')
+          .attr('stroke', '#cbd5e1')
+          .attr('stroke-width', 0.45);
+        return;
+      }
+
+      const tip = ow >= 5.5 ? Math.min(6, ow * 0.34) : 0;
+      const pts = tip > 0
+        ? (!rev
+            ? `${ox},${yTop} ${ox + ow - tip},${yTop} ${ox + ow},${cy} ${ox + ow - tip},${yBot} ${ox},${yBot}`
+            : `${ox + ow},${yTop} ${ox + tip},${yTop} ${ox},${cy} ${ox + tip},${yBot} ${ox + ow},${yBot}`)
+        : `${ox},${yTop} ${ox + ow},${yTop} ${ox + ow},${yBot} ${ox},${yBot}`;
 
       gOrf.append('polygon')
         .attr('points', pts)
@@ -1823,6 +1992,33 @@ function _drawAtlas() {
       .attr('font-weight', exceedsCap ? 700 : 400)
       .attr('fill', exceedsCap ? '#334155' : '#64748b')
       .text(lenTxt);
+
+    // Interactive per-row remove (×) button — hidden automatically on SVG/PNG export
+    const rxBtn = W - 16;
+    const gRem = svg.append('g')
+      .attr('class', 'tax-row-remove tax-export-hide')
+      .attr('cursor', 'pointer')
+      .on('click', evt => {
+        evt.stopPropagation();
+        VQ.tooltipHide();
+        _st.hiddenIds.add(r.id);
+        _rerender();
+      })
+      .on('mousemove', evt => VQ.tooltipShow(
+        `<div class="vq-tooltip__title">Remove from plot</div>
+         <div class="vq-tooltip__row"><span class="vq-tooltip__key">Item</span><span>${VQ.esc(r.shortLabel)}</span></div>
+         <div class="vq-tooltip__hint">Click to hide this row (reversible via Restore)</div>`, evt))
+      .on('mouseleave', VQ.tooltipHide);
+
+    gRem.append('circle')
+      .attr('cx', rxBtn).attr('cy', rr.ym).attr('r', 8.5)
+      .attr('fill', '#f8fafc').attr('stroke', '#cbd5e1').attr('stroke-width', 1);
+    gRem.append('line')
+      .attr('x1', rxBtn - 3).attr('y1', rr.ym - 3).attr('x2', rxBtn + 3).attr('y2', rr.ym + 3)
+      .attr('stroke', '#64748b').attr('stroke-width', 1.5).attr('stroke-linecap', 'round');
+    gRem.append('line')
+      .attr('x1', rxBtn + 3).attr('y1', rr.ym - 3).attr('x2', rxBtn - 3).attr('y2', rr.ym + 3)
+      .attr('stroke', '#64748b').attr('stroke-width', 1.5).attr('stroke-linecap', 'round');
   });
 
   // ── 4. BOTTOM LEGEND STRIP (Self-contained for SVG/PNG export!) ──────────
@@ -1830,7 +2026,7 @@ function _drawAtlas() {
   const legG = svg.append('g').attr('class', 'tax-legend');
 
   legG.append('line')
-    .attr('x1', xL1).attr('x2', W - PAD_R)
+    .attr('x1', xL1).attr('x2', exportW - 14)
     .attr('y1', legY - 8).attr('y2', legY - 8)
     .attr('stroke', '#e2e8f0').attr('stroke-width', 1);
 
@@ -1943,8 +2139,150 @@ function _drawAtlas() {
     .attr('x', orfLegX + 120).attr('y', orfLegY + 10)
     .attr('font-size', 10.2).attr('fill', '#64748b')
     .text('= HMM');
+  if (hasVisibleEve) {
+    const ex = orfLegX + 168;
+    legG.append('rect')
+      .attr('x', ex).attr('y', orfLegY - 1).attr('width', 28).attr('height', 14).attr('rx', 7)
+      .attr('fill', '#f3e8ff').attr('stroke', '#c084fc').attr('stroke-width', 0.9);
+    legG.append('text')
+      .attr('x', ex + 14).attr('y', orfLegY + 9.2).attr('text-anchor', 'middle')
+      .attr('font-size', 8.8).attr('font-weight', 700).attr('fill', '#6b21a8')
+      .text('EVE');
+    legG.append('text')
+      .attr('x', ex + 33).attr('y', orfLegY + 10)
+      .attr('font-size', 10.2).attr('fill', '#64748b')
+      .text('= host-integrated hit');
+  }
 
   wrap.appendChild(svg.node());
+}
+
+// ── ORF display decluttering (Clean / Annotated / All) ─────────────────────
+
+function _selectOrfsForDisplay(synInfo, mode) {
+  const all = synInfo.displayOrfs || [];
+  if (!all.length) return { items: [], nCondensed: 0 };
+
+  if (mode === 'all') {
+    return { items: all.map(it => ({ ...it, condensed: false })), nCondensed: 0 };
+  }
+
+  const annotated = all.filter(it => it.synGene || (it.orf.domains || []).length > 0);
+  if (mode === 'annotated') {
+    if (annotated.length) {
+      return { items: annotated.map(it => ({ ...it, condensed: false })), nCondensed: 0 };
+    }
+    // Never leave a contig track completely blank if it has ORFs without annotations
+    const longest = [...all].sort((a, b) => (b.eNt - b.sNt) - (a.eNt - a.sNt))[0];
+    return { items: longest ? [{ ...longest, condensed: false }] : [], nCondensed: 0 };
+  }
+
+  // 'clean' (default): greedy non-overlapping dominant ORF decluttering.
+  // 1) Always keep synteny & HMM annotated ORFs.
+  // 2) Add longest remaining unannotated ORFs that don't overlap >35% with any kept ORF.
+  const kept = [...annotated];
+  const unannotated = all
+    .filter(it => !it.synGene && !(it.orf.domains || []).length)
+    .sort((a, b) => (b.eNt - b.sNt) - (a.eNt - a.sNt));
+
+  unannotated.forEach(cand => {
+    const clen = Math.max(1, cand.eNt - cand.sNt);
+    const overlaps = kept.some(k => {
+      const ov = Math.min(cand.eNt, k.eNt) - Math.max(cand.sNt, k.sNt);
+      return ov > 0 && ov / Math.min(clen, Math.max(1, k.eNt - k.sNt)) > 0.35;
+    });
+    if (!overlaps) kept.push(cand);
+  });
+
+  // 3) On ORF-rich / large genomes (>12 decluttered ORFs with annotated genes),
+  //    condense unannotated hypothetical ORFs into clean subtle backbone ticks.
+  const condenseHyp = kept.length > 12 && annotated.length > 0;
+  let nCondensed = 0;
+  const items = kept.map(it => {
+    const isAnnot = Boolean(it.synGene || (it.orf.domains || []).length);
+    const condensed = condenseHyp && !isAnnot;
+    if (condensed) nCondensed += 1;
+    return { ...it, condensed };
+  });
+  return { items, nCondensed };
+}
+
+// ── Full-plot SVG / PNG export (complete viewBox, strips UI × buttons) ─────
+
+function _exportTaxonomyPlot(fmt) {
+  const svgEl = document.querySelector('#tax-atlas-wrap svg');
+  if (!svgEl) return;
+
+  const exportW = +(svgEl.getAttribute('data-export-w') || svgEl.getAttribute('width') || 1100);
+  const exportH = +(svgEl.getAttribute('data-export-h') || svgEl.getAttribute('height') || 500);
+
+  const clone = svgEl.cloneNode(true);
+  clone.querySelectorAll('.tax-export-hide').forEach(n => n.remove());
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('viewBox', `0 0 ${exportW} ${exportH}`);
+  clone.setAttribute('width', String(exportW));
+  clone.setAttribute('height', String(exportH));
+  clone.removeAttribute('style');
+
+  // Solid crisp white background for standalone viewers & publication export
+  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  bg.setAttribute('x', '0');
+  bg.setAttribute('y', '0');
+  bg.setAttribute('width', String(exportW));
+  bg.setAttribute('height', String(exportH));
+  bg.setAttribute('fill', '#ffffff');
+  clone.insertBefore(bg, clone.firstChild);
+
+  // Resolve CSS font custom properties so external tools (Illustrator/Inkscape/Canvas) render cleanly
+  const cs = getComputedStyle(document.documentElement);
+  const monoFont = (cs.getPropertyValue('--vq-font-mono') || '').trim() || "'JetBrains Mono', ui-monospace, monospace";
+  const sansFont = (cs.getPropertyValue('--vq-font') || '').trim() || "Manrope, -apple-system, BlinkMacSystemFont, sans-serif";
+  clone.setAttribute('font-family', sansFont);
+
+  let svgStr = new XMLSerializer().serializeToString(clone);
+  svgStr = svgStr
+    .replace(/var\(--vq-font-mono\)/g, monoFont.replace(/"/g, "'"))
+    .replace(/var\(--vq-font\)/g, sansFont.replace(/"/g, "'"));
+
+  const triggerDownload = (href, filename) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  if (fmt === 'svg') {
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, 'viralquest_taxonomy_atlas.svg');
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return;
+  }
+
+  // Hi-DPI 2x PNG covering the ENTIRE plot dimensions (no viewport clipping)
+  const scale = 2;
+  const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(exportW * scale);
+    canvas.height = Math.round(exportH * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, 0, 0, exportW, exportH);
+    URL.revokeObjectURL(url);
+    triggerDownload(canvas.toDataURL('image/png'), 'viralquest_taxonomy_atlas.png');
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    console.error('Taxonomy PNG export failed');
+  };
+  img.src = url;
 }
 
 // ── Synteny gene resolution & large-genome coordinate mapper ───────────────
@@ -2134,11 +2472,17 @@ function _rowTooltip(r) {
   const synSummary = synInfo.geneProducts.length
     ? synInfo.geneProducts.slice(0, 5).join(', ') + (synInfo.geneProducts.length > 5 ? ` (+${synInfo.geneProducts.length - 5} more)` : '')
     : '';
+  const eveText = r.eve && r.eve.status !== 'none'
+    ? (r.eve.status === 'conflict'
+        ? `⚠ Conflict (${r.eve.nEve}/${r.nContigs} EVE · ${r.eve.nExo} exogenous)`
+        : `${r.eve.status === 'eve' ? 'EVE' : 'EVE-partial'} (${r.eve.nEve}/${r.nContigs}${r.eve.host ? ` · ${r.eve.host}` : ''})`)
+    : '';
   return `
     <div class="vq-tooltip__title">${esc(r.label)}</div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Taxonomy</span><span>${esc(r.tax.genome)} · ${esc(r.tax.family)} · ${esc(r.tax.genus)}</span></div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Contigs</span><span>${r.nContigs}${_ctx.multi ? ` across ${r.quant.nSamples} sample${r.quant.nSamples > 1 ? 's' : ''}` : ''}</span></div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best VQ-score</span><span>${r.bestVq != null ? r.bestVq : '—'}</span></div>
+    ${eveText ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">EVE status</span><span>${esc(eveText)}</span></div>` : ''}
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best contig</span><span>${esc(seq.id)} (${VQ.fmtNum(seq.length)} nt · ${(seq.orfs || []).length} ORFs)</span></div>
     ${synSummary ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">Synteny genes</span><span>${esc(synSummary)}</span></div>` : ''}
     ${_ctx.hasQuant ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">${_st.metric.toUpperCase()}</span><span>${_fmtQuant(r.metricVal)}</span></div>` : ''}
@@ -2206,7 +2550,7 @@ function _orfTooltip(r, seq, orf, cat, synGene) {
 
 function _buildCsv(rows) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const baseCols = ['group', 'genome_class', 'phylum', 'order', 'family', 'genus', 'species', 'n_contigs', 'best_vq_score', 'best_contig_id', 'best_contig_length_nt', 'n_orfs', 'n_hmm_domains', 'synteny_genes'];
+  const baseCols = ['group', 'genome_class', 'phylum', 'order', 'family', 'genus', 'species', 'n_contigs', 'best_vq_score', 'eve_status', 'n_eve_members', 'best_contig_id', 'best_contig_length_nt', 'n_orfs', 'n_hmm_domains', 'synteny_genes'];
   const quantCols = _ctx.multi
     ? _ctx.samples.map(s => `${s.name}_${_st.metric}`)
     : ['rpm', 'tpm', 'reads'];
@@ -2219,7 +2563,8 @@ function _buildCsv(rows) {
     const synGenes = _syntenyInfoForSeq(seq).geneProducts.join('; ');
     const base = [
       r.label, r.tax.genome, r.tax.phylum, r.tax.order, r.tax.family, r.tax.genus, r.tax.species,
-      r.nContigs, r.bestVq ?? '', seq?.id || '', seq?.length || '', nOrfs, nDoms, synGenes,
+      r.nContigs, r.bestVq ?? '', r.eve ? r.eve.status : 'none', r.eve ? r.eve.nEve : 0,
+      seq?.id || '', seq?.length || '', nOrfs, nDoms, synGenes,
     ];
     const qVals = _ctx.multi
       ? _ctx.samples.map(s => {

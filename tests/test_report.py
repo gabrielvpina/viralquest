@@ -262,6 +262,9 @@ def test_taxonomy_tab_in_consolidated_report(results_root):
     assert ".tax-atlas-svg" in html
     assert "tax-groupby" in html and "tax-metric" in html
     assert 'data-scale="smart"' in html and 'data-scale="linear"' in html and 'data-scale="fit"' in html
+    assert 'data-orfmode="clean"' in html and 'data-orfmode="annotated"' in html
+    assert "tax-btn-svg" in html and "tax-btn-png" in html and "tax-restore-hidden" in html
+    assert "tax-minvq" in html and "_exportTaxonomyPlot" in html and "_selectOrfsForDisplay" in html
     assert "_syntenyInfoForSeq" in html
 
 
