@@ -380,6 +380,7 @@ let _st = {
   family: 'all',
   eve: 'all',             // 'all' | 'exogenous' | 'any' | 'consensus' | 'conflict'
   minVq: 0,               // 0 | 25 | 45 | 70
+  minLen: 0,              // min contig length (nt): 0 | 500 | 1000 | 2000 | 5000 | 10000
   limit: 40,              // 25 | 40 | 80 | 0 (all)
   scaleMode: 'smart',     // 'smart' | 'linear' | 'fit'
   orfMode: 'clean',       // 'clean' | 'annotated' | 'all'
@@ -488,7 +489,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
 
   // Sensible defaults for each report type
   _st = {
-    groupBy: hasClusters ? 'clusters' : 'species',
+    groupBy: 'species',
     metric: hasRpm ? 'rpm' : (hasTpm ? 'tpm' : (hasReads ? 'reads' : 'rpm')),
     hierarchy: 'genome',
     sortBy: 'taxonomy',
@@ -496,6 +497,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
     family: 'all',
     eve: 'all',
     minVq: 0,
+    minLen: 0,
     limit: 40,
     scaleMode: 'smart',
     orfMode: 'clean',
@@ -662,9 +664,18 @@ function _rowEveInfo(members) {
   };
 }
 
+function _passesMinLen(s) {
+  if (!_st.minLen) return true;
+  const len = +(s && s.length);
+  return Number.isFinite(len) && len >= _st.minLen;
+}
+
 function _buildAllRows() {
+  // Contigs shorter than the "Min contig length" filter are dropped before grouping,
+  // so species / genus / family / cluster rows only aggregate the remaining contigs.
+  const seqs = _ctx.sequences.filter(_passesMinLen);
   const seqByKey = new Map();
-  _ctx.sequences.forEach(s => {
+  seqs.forEach(s => {
     if (s.gid) seqByKey.set(s.gid, s);
     if (s.id && !seqByKey.has(s.id)) seqByKey.set(s.id, s);
   });
@@ -692,7 +703,7 @@ function _buildAllRows() {
       });
     });
   } else if (_st.groupBy === 'contigs') {
-    _ctx.sequences.forEach(s => {
+    seqs.forEach(s => {
       const tax = _seqTaxonomy(s);
       const key = _ctx.multi ? (s.gid || s.id) : s.id;
       const lbl = _ctx.multi ? `${s.id} (${s.sample || ''})` : s.id;
@@ -710,7 +721,7 @@ function _buildAllRows() {
   } else {
     // species | genus | family
     const buckets = new Map();
-    _ctx.sequences.forEach(s => {
+    seqs.forEach(s => {
       const tax = _seqTaxonomy(s);
       let key, label;
       if (_st.groupBy === 'family') {
@@ -966,6 +977,18 @@ function _renderShell(el) {
               </select>
             </div>
 
+            <div class="vq-filter-field tax-filter-field" data-tax-field="minLen">
+              <label class="vq-filter-field__label" for="tax-minlen">Min contig length</label>
+              <select class="vq-select tax-select" id="tax-minlen">
+                <option value="0">All lengths</option>
+                <option value="500">≥ 500 nt</option>
+                <option value="1000">≥ 1 kb</option>
+                <option value="2000">≥ 2 kb</option>
+                <option value="5000">≥ 5 kb</option>
+                <option value="10000">≥ 10 kb</option>
+              </select>
+            </div>
+
             ${_ctx.hasEve ? `
             <div class="vq-filter-field tax-filter-field" data-tax-field="eve">
               <label class="vq-filter-field__label" for="tax-eve">EVE status</label>
@@ -1080,6 +1103,7 @@ function _wireControls(el) {
   bindSel('tax-genome', 'genome');
   bindSel('tax-family', 'family');
   bindSel('tax-minvq', 'minVq', Number);
+  bindSel('tax-minlen', 'minLen', Number);
   bindSel('tax-eve', 'eve');
   bindSel('tax-sort', 'sortBy');
   bindSel('tax-minsamples', 'minSamples', Number);
@@ -1100,6 +1124,7 @@ function _wireControls(el) {
     _st.genome = 'all';
     _st.family = 'all';
     _st.minVq = 0;
+    _st.minLen = 0;
     _st.eve = 'all';
     _st.sortBy = 'taxonomy';
     _st.minSamples = 1;
@@ -1111,6 +1136,7 @@ function _wireControls(el) {
     setVal('tax-genome', 'all');
     setVal('tax-family', 'all');
     setVal('tax-minvq', 0);
+    setVal('tax-minlen', 0);
     setVal('tax-eve', 'all');
     setVal('tax-sort', 'taxonomy');
     setVal('tax-minsamples', 1);
@@ -1157,6 +1183,7 @@ function _syncFilterChrome(shown, totalMatching, totalAll) {
     genome:     _st.genome !== 'all',
     family:     _st.family !== 'all',
     minVq:      _st.minVq > 0,
+    minLen:     _st.minLen > 0,
     eve:        _st.eve !== 'all',
     sortBy:     _st.sortBy !== 'taxonomy',
     minSamples: _st.minSamples !== 1,
