@@ -3007,7 +3007,8 @@ button.ov-wf-cell:hover .ov-wf-pill-box {
 .ov-bubbles__val   { font-size: 9.5px; font-weight: 700; fill: #fff; pointer-events: none;
                      font-family: var(--vq-font-mono); }
 .ov-bubbles__track { fill: var(--vq-c-track); }
-.ov-bubbles__prev  { font-size: 11px; fill: var(--vq-text-2); font-family: var(--vq-font-mono); }
+.ov-bubbles__prev  { font-size: 10.5px; fill: var(--vq-text-2); font-family: var(--vq-font-mono); }
+.ov-bubbles__tot   { font-size: 11px; font-weight: 700; fill: var(--vq-primary); font-family: var(--vq-font-mono); }
 
 /* Salmon read mapping & viral load */
 .ov-salmon { overflow: hidden; padding: 2px 0 4px; }

@@ -870,22 +870,20 @@ function _drawBubbles(host, samples, data, NOV, mode) {
     return e.length ? e.reduce((a, b) => (b[1] > a[1] ? b : a))[0] : null;
   };
 
-  const avail = _innerWidth(host, 860);
-  const padL  = Math.min(185, Math.max(116, Math.round(avail * 0.22)));
-  const padR  = Math.min(140, Math.max(98,  Math.round(avail * 0.16)));
-  const rowH  = 30;
-  const longest = d3.max(samples, s => s.sample.length) || 6;
-  const gridAvail = Math.max(120, avail - padL - padR);
-  const colW  = Math.min(150, gridAvail / Math.max(1, samples.length));
-  const rotate = colW < longest * 6.6 + 8;
-  const headH = rotate ? Math.min(115, longest * 5.0 + 22) : 30;
-  const W = avail;
-  const gridW = colW * samples.length;
-  const H = headH + rows.length * rowH + 6;
+  const W     = _innerWidth(host, 860);
+  const padL  = Math.min(200, Math.max(124, Math.round(W * 0.22)));
+  const padR  = Math.min(180, Math.max(136, Math.round(W * 0.18)));
+  const rowH  = 34;
+  const gridW = Math.max(140, W - padL - padR);
+  const colW  = gridW / Math.max(1, samples.length);
+  const longest = d3.max(samples, s => Math.min(s.sample.length, 22)) || 6;
+  const rotate  = colW < longest * 6.8 + 14;
+  const headH   = rotate ? Math.min(108, Math.round(longest * 4.6 + 26)) : 34;
+  const H       = headH + rows.length * rowH + 8;
 
   const maxV = d3.max(rows, r => d3.max(samples, s => value(r.row.get(s.sample), s.sample))) || 1;
-  const rMax = Math.max(4, Math.min(colW, rowH) / 2 - 1.5);
-  const rOf  = d3.scaleSqrt().domain([0, maxV]).range([0, rMax]);
+  const rMax = Math.max(6, Math.min(13.5, colW * 0.36, rowH / 2 - 3));
+  const rOf  = d3.scaleSqrt().domain([0, maxV]).range([3.5, rMax]);
   const xOf  = i => padL + i * colW + colW / 2;
   const yOf  = j => headH + j * rowH + rowH / 2;
 
@@ -895,39 +893,70 @@ function _drawBubbles(host, samples, data, NOV, mode) {
     .attr('preserveAspectRatio', 'xMinYMin meet')
     .style('width', '100%').style('height', 'auto').style('display', 'block');
 
-  // Column headers (rotated when samples are many / names long).
+  // Header baseline + vertical sample guide lines
+  svg.append('line')
+    .attr('x1', 0).attr('x2', W).attr('y1', headH).attr('y2', headH)
+    .attr('stroke', 'var(--vq-border)');
+
+  // Header labels
+  svg.append('text').attr('class', 'ov-bubbles__col ov-bubbles__col--meta')
+    .attr('x', padL - 14).attr('y', headH - 11).attr('text-anchor', 'end').text('Family');
+
   samples.forEach((s, i) => {
+    const cx = xOf(i);
+    svg.append('line')
+      .attr('x1', cx).attr('x2', cx).attr('y1', headH).attr('y2', H - 6)
+      .attr('stroke', 'var(--vq-border)').attr('stroke-opacity', 0.45);
     const t = svg.append('text').attr('class', 'ov-bubbles__col').text(_trunc(s.sample, 22));
-    if (rotate) t.attr('transform', `translate(${xOf(i) + 3},${headH - 8}) rotate(-40)`);
-    else t.attr('x', xOf(i)).attr('y', headH - 10).attr('text-anchor', 'middle');
+    if (rotate) t.attr('transform', `translate(${cx + 3},${headH - 9}) rotate(-38)`);
+    else t.attr('x', cx).attr('y', headH - 11).attr('text-anchor', 'middle');
     t.append('title').text(s.sample);
   });
+
+  const px = padL + gridW + 18;
+  const pw = Math.max(44, Math.min(64, padR - 92));
   svg.append('text').attr('class', 'ov-bubbles__col ov-bubbles__col--meta')
-    .attr('x', padL + gridW + 14).attr('y', headH - 10).text('prevalence · total');
+    .attr('x', px).attr('y', headH - 11).text('Prevalence');
+  if (mode !== 'pct') {
+    svg.append('text').attr('class', 'ov-bubbles__col ov-bubbles__col--meta')
+      .attr('x', W - 8).attr('y', headH - 11).attr('text-anchor', 'end')
+      .text(mode === 'tpm' ? 'Total TPM' : 'Total');
+  }
 
   rows.forEach((r, j) => {
     const y = yOf(j);
     const g = svg.append('g').attr('class', 'ov-bubbles__row');
+    if (j % 2 === 1) {
+      g.append('rect')
+        .attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH)
+        .attr('fill', 'var(--vq-surface-2)').attr('opacity', 0.65);
+    }
     g.append('rect').attr('class', 'ov-funnel__hover')
       .attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH);
     g.append('line').attr('class', 'ov-bubbles__guide')
       .attr('x1', padL).attr('x2', padL + gridW).attr('y1', y).attr('y2', y);
     g.append('text').attr('class', 'ov-bubbles__fam' + (r.folded || r.fam === 'Unclassified' ? ' is-muted' : ''))
-      .attr('x', padL - 12).attr('y', y).attr('text-anchor', 'end').attr('dominant-baseline', 'central')
-      .text(_trunc(r.fam, 28)).append('title').text(r.fam);
+      .attr('x', padL - 14).attr('y', y).attr('text-anchor', 'end').attr('dominant-baseline', 'central')
+      .text(_trunc(r.fam, 26)).append('title').text(r.fam);
 
     samples.forEach((s, i) => {
       const c = r.row.get(s.sample);
       const v = value(c, s.sample);
+      const cx = xOf(i);
       if (!c || v <= 0) {
-        g.append('circle').attr('cx', xOf(i)).attr('cy', y).attr('r', 1.6).attr('class', 'ov-bubbles__empty');
+        g.append('line')
+          .attr('x1', cx - 3.5).attr('x2', cx + 3.5).attr('y1', y).attr('y2', y)
+          .attr('stroke', 'var(--vq-border-dark)').attr('stroke-width', 1.4).attr('stroke-linecap', 'round')
+          .attr('opacity', 0.55);
         return;
       }
       const tier = NOV ? dominant(c) : null;
+      const col  = tier ? NOV.color[tier] : 'var(--vq-accent)';
+      const rad  = rOf(v);
       g.append('circle')
         .attr('class', 'ov-bubbles__dot')
-        .attr('cx', xOf(i)).attr('cy', y).attr('r', Math.max(2.5, rOf(v)))
-        .attr('fill', tier ? NOV.color[tier] : 'var(--vq-accent)')
+        .attr('cx', cx).attr('cy', y).attr('r', rad)
+        .attr('fill', col)
         .on('mousemove', evt => VQ.tooltipShow(`
           <div class="vq-tooltip__title">${esc(r.fam)}</div>
           <div class="vq-tooltip__row">
@@ -939,23 +968,31 @@ function _drawBubbles(host, samples, data, NOV, mode) {
               `<span class="vq-tooltip__key">${esc(NOV.label[t])}</span><span>${c.nov[t]}</span>`).join('') : ''}
           </div>`, evt))
         .on('mouseleave', VQ.tooltipHide);
-      if (rOf(v) >= 11) g.append('text').attr('class', 'ov-bubbles__val')
-        .attr('x', xOf(i)).attr('y', y).attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
-        .text(mode === 'pct' ? Math.round(v) : (mode === 'tpm' ? '' : v));
+      if (rad >= 9.5) {
+        const lbl = mode === 'pct' ? Math.round(v) + '%'
+                  : mode === 'tpm' ? (v >= 1000 ? (v / 1000).toFixed(0) + 'k' : Math.round(v))
+                  : v;
+        g.append('text').attr('class', 'ov-bubbles__val')
+          .attr('x', cx).attr('y', y).attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+          .text(lbl);
+      }
     });
 
-    // Prevalence bar + total in the selected measure.
-    const px = padL + gridW + 14, pw = 60;
-    g.append('rect').attr('x', px).attr('y', y - 3).attr('width', pw).attr('height', 6)
-      .attr('rx', 3).attr('class', 'ov-bubbles__track');
-    g.append('rect').attr('x', px).attr('y', y - 3).attr('width', pw * r.prev / samples.length)
-      .attr('height', 6).attr('rx', 3)
+    // Right-anchored prevalence bar + fraction + total
+    g.append('rect').attr('x', px).attr('y', y - 3.5).attr('width', pw).attr('height', 7)
+      .attr('rx', 3.5).attr('class', 'ov-bubbles__track');
+    g.append('rect').attr('x', px).attr('y', y - 3.5).attr('width', Math.max(4, pw * r.prev / samples.length))
+      .attr('height', 7).attr('rx', 3.5)
       .attr('fill', r.prev === samples.length ? 'var(--vq-success)' : 'var(--vq-accent)');
-    const tot = mode === 'pct' ? null
-      : samples.reduce((a, s) => a + value(r.row.get(s.sample), s.sample), 0);
     g.append('text').attr('class', 'ov-bubbles__prev')
-      .attr('x', px + pw + 8).attr('y', y).attr('dominant-baseline', 'central')
-      .text(`${r.prev}/${samples.length}${tot != null ? ' · ' + fmtV(tot) : ''}`);
+      .attr('x', px + pw + 7).attr('y', y).attr('dominant-baseline', 'central')
+      .text(`${r.prev}/${samples.length}`);
+    if (mode !== 'pct') {
+      const tot = samples.reduce((a, s) => a + value(r.row.get(s.sample), s.sample), 0);
+      g.append('text').attr('class', 'ov-bubbles__tot')
+        .attr('x', W - 8).attr('y', y).attr('text-anchor', 'end').attr('dominant-baseline', 'central')
+        .text(fmtV(tot));
+    }
   });
 }
 
