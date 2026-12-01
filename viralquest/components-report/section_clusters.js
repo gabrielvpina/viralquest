@@ -82,57 +82,94 @@ function vqInitClusters(clusters, samples) {
       <div class="vq-stats-row vq-stats-row--top" id="clu-kpis"></div>
 
       <div class="vq-chart-card clu-filters" style="min-height:auto">
-        <div class="clu-filters__row">
-          <label>Min identity
-            <input type="range" id="clu-id"  min="${FLOOR_ID}"  max="100" step="1" value="${_state.id}">
-            <output id="clu-id-out">${_state.id}%</output>
-          </label>
-          <label>Min coverage
-            <input type="range" id="clu-cov" min="${FLOOR_COV}" max="100" step="1" value="${_state.cov}">
-            <output id="clu-cov-out">${_state.cov}%</output>
-          </label>
-          <label>Min samples
-            <select class="vq-select" id="clu-minsamples">
-              ${_samples.slice(1).map((_, i) => `<option value="${i + 2}">${i + 2}</option>`).join('')}
-            </select>
-          </label>
-          <label>Species
-            <select class="vq-select" id="clu-agree">
-              <option value="all">all clusters</option>
-              <option value="ok">members agree</option>
-              <option value="warn">members disagree</option>
-            </select>
-          </label>
-          ${families.length ? `
-          <label>Family
-            <select class="vq-select" id="clu-family">
-              <option value="all">all</option>
-              ${families.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}
-            </select>
-          </label>` : ''}
-          ${novelties.length ? `
-          <label>Novelty
-            <select class="vq-select" id="clu-novelty">
-              <option value="all">all</option>
-              ${novelties.map(t => `<option value="${t}">${esc(NOV.label[t])}</option>`).join('')}
-            </select>
-          </label>` : ''}
-          ${_hasEve ? `
-          <label>EVE
-            <select class="vq-select" id="clu-eve">
-              <option value="all">all clusters</option>
-              <option value="any">with EVE hits</option>
-              <option value="exogenous">exogenous only</option>
-            </select>
-          </label>
-          <label>EVE consensus
-            <select class="vq-select" id="clu-eve-consensus">
-              <option value="all">all</option>
-              <option value="consensus">all members EVE (consensus)</option>
-              <option value="conflict">EVE conflict (mixed)</option>
-            </select>
-          </label>` : ''}
-          <span class="clu-filters__readout" id="clu-readout"></span>
+        <div class="vq-chart-card__head clu-filters__head">
+          <div>
+            <div class="vq-chart-card__title">Cluster Filters</div>
+            <div class="vq-chart-card__sub">Refine pairwise alignment cutoffs and filter clusters by taxonomy, agreement or host EVE status</div>
+          </div>
+          <div class="clu-filters__head-right">
+            <span class="clu-filters__readout" id="clu-readout"></span>
+            <button class="vq-btn vq-btn--sm clu-filters__reset" type="button" id="clu-reset" disabled>Reset filters</button>
+          </div>
+        </div>
+        <div class="clu-filters__body">
+          <div class="clu-filters__thresholds">
+            <div class="clu-slider-field" data-filter-field="id">
+              <div class="clu-slider-field__top">
+                <label class="vq-filter-field__label" for="clu-id">Min identity</label>
+                <output class="clu-slider-out" id="clu-id-out">${_state.id}%</output>
+              </div>
+              <div class="clu-slider-field__ctrl">
+                <span class="clu-slider-bound">${FLOOR_ID}%</span>
+                <input type="range" id="clu-id" min="${FLOOR_ID}" max="100" step="1" value="${_state.id}">
+                <span class="clu-slider-bound">100%</span>
+              </div>
+            </div>
+            <div class="clu-slider-field" data-filter-field="cov">
+              <div class="clu-slider-field__top">
+                <label class="vq-filter-field__label" for="clu-cov">Min coverage</label>
+                <output class="clu-slider-out" id="clu-cov-out">${_state.cov}%</output>
+              </div>
+              <div class="clu-slider-field__ctrl">
+                <span class="clu-slider-bound">${FLOOR_COV}%</span>
+                <input type="range" id="clu-cov" min="${FLOOR_COV}" max="100" step="1" value="${_state.cov}">
+                <span class="clu-slider-bound">100%</span>
+              </div>
+            </div>
+            <div class="clu-slider-field clu-slider-field--select" data-filter-field="minSamples">
+              <div class="clu-slider-field__top">
+                <label class="vq-filter-field__label" for="clu-minsamples">Min samples</label>
+                <span class="clu-slider-hint">of ${_samples.length} total</span>
+              </div>
+              <select class="vq-select clu-select" id="clu-minsamples">
+                ${_samples.slice(1).map((_, i) => `<option value="${i + 2}">≥ ${i + 2} samples</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="clu-filters__selects">
+            <div class="vq-filter-field clu-filter-field" data-filter-field="agree">
+              <label class="vq-filter-field__label" for="clu-agree">Species agreement</label>
+              <select class="vq-select clu-select" id="clu-agree">
+                <option value="all">All clusters</option>
+                <option value="ok">Members agree</option>
+                <option value="warn">Members disagree</option>
+              </select>
+            </div>
+            ${families.length ? `
+            <div class="vq-filter-field clu-filter-field" data-filter-field="family">
+              <label class="vq-filter-field__label" for="clu-family">Family</label>
+              <select class="vq-select clu-select" id="clu-family">
+                <option value="all">All families</option>
+                ${families.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}
+              </select>
+            </div>` : ''}
+            ${novelties.length ? `
+            <div class="vq-filter-field clu-filter-field" data-filter-field="novelty">
+              <label class="vq-filter-field__label" for="clu-novelty">Novelty</label>
+              <select class="vq-select clu-select" id="clu-novelty">
+                <option value="all">All tiers</option>
+                ${novelties.map(t => `<option value="${t}">${esc(NOV.label[t])}</option>`).join('')}
+              </select>
+            </div>` : ''}
+            ${_hasEve ? `
+            <div class="vq-filter-field clu-filter-field" data-filter-field="eve">
+              <label class="vq-filter-field__label" for="clu-eve">EVE status</label>
+              <select class="vq-select clu-select" id="clu-eve">
+                <option value="all">All clusters</option>
+                <option value="any">With EVE hits</option>
+                <option value="exogenous">Exogenous only</option>
+              </select>
+            </div>
+            <div class="vq-filter-field clu-filter-field" data-filter-field="eveConsensus">
+              <label class="vq-filter-field__label" for="clu-eve-consensus">EVE consensus</label>
+              <select class="vq-select clu-select" id="clu-eve-consensus">
+                <option value="all">All</option>
+                <option value="consensus">All members EVE (consensus)</option>
+                <option value="conflict">EVE conflict (mixed)</option>
+              </select>
+            </div>` : ''}
+          </div>
         </div>
       </div>
 
@@ -198,10 +235,33 @@ function vqInitClusters(clusters, samples) {
   };
   idIn.addEventListener('input', apply);
   covIn.addEventListener('input', apply);
-  [['clu-minsamples', 'minSamples', Number], ['clu-agree', 'agree', String],
-   ['clu-family', 'family', String], ['clu-novelty', 'novelty', String],
-   ['clu-eve', 'eve', String], ['clu-eve-consensus', 'eveConsensus', String]].forEach(([id, key, cast]) =>
+  const selectMap = [
+    ['clu-minsamples', 'minSamples', Number, 2],
+    ['clu-agree', 'agree', String, 'all'],
+    ['clu-family', 'family', String, 'all'],
+    ['clu-novelty', 'novelty', String, 'all'],
+    ['clu-eve', 'eve', String, 'all'],
+    ['clu-eve-consensus', 'eveConsensus', String, 'all'],
+  ];
+  selectMap.forEach(([id, key, cast]) =>
     document.getElementById(id)?.addEventListener('change', e => { _state[key] = cast(e.target.value); _rerender(); }));
+  document.getElementById('clu-reset')?.addEventListener('click', () => {
+    _state.id = FLOOR_ID;
+    _state.cov = FLOOR_COV;
+    _state.q = '';
+    idIn.value = FLOOR_ID;
+    covIn.value = FLOOR_COV;
+    document.getElementById('clu-id-out').textContent  = FLOOR_ID + '%';
+    document.getElementById('clu-cov-out').textContent = FLOOR_COV + '%';
+    selectMap.forEach(([id, key, , def]) => {
+      _state[key] = def;
+      const sel = document.getElementById(id);
+      if (sel) sel.value = String(def);
+    });
+    const search = document.getElementById('clu-search');
+    if (search) search.value = '';
+    _rerender();
+  });
 
   // ── Table ──
   document.getElementById('clu-search').addEventListener('input', e => {
@@ -330,11 +390,37 @@ function _filtered() {
   });
 }
 
+function _syncFilterChrome() {
+  const activeFlags = {
+    id:           _state.id !== FLOOR_ID,
+    cov:          _state.cov !== FLOOR_COV,
+    minSamples:   _state.minSamples !== 2,
+    agree:        _state.agree !== 'all',
+    family:       _state.family !== 'all',
+    novelty:      _state.novelty !== 'all',
+    eve:          _state.eve !== 'all',
+    eveConsensus: _state.eveConsensus !== 'all',
+  };
+  const nActive = Object.values(activeFlags).filter(Boolean).length + (_state.q ? 1 : 0);
+  Object.entries(activeFlags).forEach(([k, on]) => {
+    const field = document.querySelector(`.clu-filters [data-filter-field="${k}"]`);
+    if (field) field.classList.toggle('is-active', on);
+  });
+  const readout = document.getElementById('clu-readout');
+  if (readout) {
+    readout.textContent = nActive
+      ? `${_view.length} / ${_clusters.length} clusters · ${nActive} filter${nActive > 1 ? 's' : ''}`
+      : `${_view.length} / ${_clusters.length} clusters shown`;
+    readout.classList.toggle('is-filtered', nActive > 0);
+  }
+  const resetBtn = document.getElementById('clu-reset');
+  if (resetBtn) resetBtn.disabled = nActive === 0;
+}
+
 function _rerender() {
   _view = _filtered();
   if (!_view.some(r => r.gid === _state.sel)) _state.sel = _view.length ? _view[0].gid : null;
-  const readout = document.getElementById('clu-readout');
-  if (readout) readout.textContent = `${_view.length} / ${_clusters.length} clusters shown`;
+  _syncFilterChrome();
   _renderKpis();
   _renderTable();
   _renderDetail();

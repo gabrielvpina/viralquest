@@ -2787,15 +2787,144 @@ button.ov-wf-cell:hover .ov-wf-pill-box {
    viralquest-report — General Clusters (Section 2) specific styles
    ════════════════════════════════════════════════════════════════════ */
 
-/* Filters bar */
-.clu-filters { padding: 12px 18px; }
-.clu-filters__row { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
-.clu-filters__row label { display: inline-flex; align-items: center; gap: 8px;
-                          font-size: 12px; color: var(--vq-text-2); font-weight: 600; }
-.clu-filters__row input[type="range"] { width: 130px; accent-color: var(--vq-accent); }
-.clu-filters__row output { font-variant-numeric: tabular-nums; font-weight: 700;
-                           color: var(--vq-text); min-width: 34px; }
-.clu-filters__readout { margin-left: auto; font-size: 12px; color: var(--vq-text-3); }
+/* Filters panel */
+.clu-filters__head {
+  align-items: center;
+  gap: 10px 16px;
+}
+.clu-filters__head-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.clu-filters__readout {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--vq-text-2);
+  white-space: nowrap;
+}
+.clu-filters__readout.is-filtered {
+  border-color: var(--vq-accent);
+  background: var(--vq-accent-subtle);
+  color: var(--vq-accent-dark);
+}
+.clu-filters__reset:disabled {
+  opacity: .45;
+  cursor: default;
+  pointer-events: none;
+}
+
+.clu-filters__body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.clu-filters__thresholds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 12px;
+}
+.clu-slider-field {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--vq-radius-sm);
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface-2);
+  min-width: 0;
+  transition: border-color var(--vq-dur) var(--vq-ease),
+              background var(--vq-dur) var(--vq-ease);
+}
+.clu-slider-field.is-active {
+  border-color: var(--vq-accent);
+  background: var(--vq-accent-subtle);
+}
+.clu-slider-field__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.clu-slider-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--vq-surface);
+  border: 1px solid var(--vq-border);
+  font-family: var(--vq-font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--vq-primary);
+}
+.clu-slider-field.is-active .clu-slider-out {
+  border-color: var(--vq-accent);
+  color: var(--vq-accent-dark);
+}
+.clu-slider-hint {
+  font-size: 11px;
+  color: var(--vq-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.clu-slider-field__ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.clu-slider-field__ctrl input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--vq-accent);
+  cursor: pointer;
+}
+.clu-slider-bound {
+  font-size: 10.5px;
+  font-family: var(--vq-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--vq-text-3);
+  flex-shrink: 0;
+}
+
+.clu-filters__selects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vq-border);
+}
+.clu-select {
+  width: 100%;
+  min-width: 0;
+}
+.clu-filter-field.is-active .vq-filter-field__label {
+  color: var(--vq-accent-dark);
+}
+.clu-filter-field.is-active .clu-select,
+.clu-slider-field.is-active .clu-select {
+  border-color: var(--vq-accent);
+  background-color: var(--vq-surface);
+  color: var(--vq-accent-dark);
+  font-weight: 500;
+}
 
 .clu-stack  { display: flex; flex-direction: column; gap: var(--vq-space-3); }
 .clu-stack > .vq-chart-card { min-width: 0; }
@@ -3543,7 +3672,7 @@ body {
 .vq-wf-card > .ov-wf-matrix-wrap { padding: 8px 16px 10px; }
 
 /* Preserve generous inner breathing room for multi-sample specialized Bento cards */
-.vq-chart-card.clu-filters { padding: 12px 18px; }
+.vq-chart-card.clu-filters { padding: 0; }
 .vq-chart-card.clu-detail > .clu-stats { padding: 12px 16px 6px; }
 .vq-chart-card.clu-detail > .clu-block { padding: 6px 16px 14px; }
 .clu-eve-conflict {
