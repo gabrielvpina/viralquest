@@ -519,10 +519,17 @@ function _eveConsensusBanner(r) {
         : '<span class="vq-badge vq-badge--viral">Exogenous (no host hit)</span>';
       return `<li><span class="vq-badge">${esc(m.sample)}</span> <span class="vq-td--mono">${esc(m.seq_id)}</span> → ${detail}</li>`;
     }).join('');
-    return `<div class="clu-banner clu-banner--warn clu-banner--eve-conflict">
-      ⚠ <b>EVE conflict across cluster members:</b> ${r.nEve} of ${r.size} aligned to the host genome while ${r.nExo} did not — check contig length, chimeric flanks or sample-specific integration.
-      <ul class="clu-divergent">${items}</ul>
-    </div>`;
+    return `<details class="clu-banner clu-banner--warn clu-banner--eve-conflict clu-banner--collapsible">
+      <summary>
+        <span>⚠ <b>EVE conflict across cluster members</b>
+          <span class="clu-banner__count">${r.nEve}/${r.size} host-aligned · ${r.nExo} exogenous</span></span>
+        <span class="clu-banner__toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="clu-banner__body">
+        ${r.nEve} of ${r.size} members aligned to the host genome while ${r.nExo} did not — check contig length, chimeric flanks or sample-specific integration.
+        <ul class="clu-divergent">${items}</ul>
+      </div>
+    </details>`;
   }
   const label = r.eveConsensus === 'consensus-eve'
     ? `all ${r.size} members flagged as full <b>EVE</b>`
@@ -988,10 +995,18 @@ function _homogeneityBanner(cluster, members) {
   const items = divergent.map(m =>
     `<li><span class="vq-badge">${esc(m.sample)}</span> ${esc(m.seq_id)} → <i>${esc(m.species)}</i></li>`
   ).join('');
-  return `<div class="clu-banner clu-banner--warn">
-      ⚠ ${divergent.length} member(s) hit a different species than the representative
-      (<b>${esc(cluster.species)}</b>, ${esc(dbLabel)}):
-      <ul class="clu-divergent">${items}</ul></div>`;
+  return `<details class="clu-banner clu-banner--warn clu-banner--collapsible">
+      <summary>
+        <span>⚠ <b>Species conflict across cluster members</b>
+          <span class="clu-banner__count">${divergent.length} of ${members.length} hit a different species</span></span>
+        <span class="clu-banner__toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="clu-banner__body">
+        ${divergent.length} member(s) hit a different species than the representative
+        (<b>${esc(cluster.species)}</b>, ${esc(dbLabel)}):
+        <ul class="clu-divergent">${items}</ul>
+      </div>
+    </details>`;
 }
 
 // ── Export dropdown (copied from the per-sample report) ─────────────────────

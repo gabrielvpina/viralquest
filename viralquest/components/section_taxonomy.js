@@ -387,6 +387,7 @@ let _st = {
   minSamples: 1,          // multi-sample only (1 = all, 2 = ≥2 samples)
   q: '',
   hiddenIds: new Set(),   // manually removed row IDs
+  picked: new Map(),      // `${groupBy}::${rowId}` → contig key shown instead of the best-VQ one
 };
 
 let _rowsCache = [];      // currently displayed rows (for CSV export)
@@ -504,6 +505,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
     minSamples: 1,
     q: '',
     hiddenIds: new Set(),
+    picked: new Map(),
   };
 
   _renderShell(el);
@@ -664,6 +666,14 @@ function _rowEveInfo(members) {
   };
 }
 
+function _seqKey(s) {
+  return s ? (s.gid || s.id || '') : '';
+}
+
+function _pickKey(rowId) {
+  return `${_st.groupBy}::${rowId}`;
+}
+
 function _passesMinLen(s) {
   if (!_st.minLen) return true;
   const len = +(s && s.length);
@@ -755,14 +765,24 @@ function _buildAllRows() {
 
   return rawGroups.map(g => {
     const quant = _computeRowQuant(g.members);
-    const bestVq = _vqScore(g.best);
-    const jumpId = _ctx.multi ? (g.best.gid || g.best.id) : g.best.id;
+    // Group-level best VQ (filters, sorting) always comes from the automatic pick;
+    // the contig drawn in the figure can be swapped by the user (_st.picked).
+    const autoBest = g.best;
+    const bestVq = _vqScore(autoBest);
+    const pickKey = _seqKey(autoBest) && _st.picked.get(_pickKey(g.id));
+    const chosen = pickKey ? g.members.find(s => _seqKey(s) === pickKey) : null;
+    const shown = chosen || autoBest;
+    const jumpId = _ctx.multi ? (shown.gid || shown.id) : shown.id;
     const l1 = _level1Value(g.tax);
     const l2 = g.tax.family;
     const l3 = _st.groupBy === 'family' ? '' : g.tax.genus;
     const eve = _rowEveInfo(g.members);
     return {
       ...g,
+      best: shown,
+      autoBest,
+      picked: Boolean(chosen && chosen !== autoBest),
+      shownVq: _vqScore(shown),
       l1, l2, l3,
       bestVq,
       jumpId,
@@ -1042,7 +1062,7 @@ function _renderShell(el) {
         <div class="vq-chart-card__head tax-atlas-head">
           <div>
             <div class="vq-chart-card__title" id="tax-atlas-title">Virome Taxonomy Atlas</div>
-            <div class="vq-chart-card__sub" id="tax-atlas-sub">Click any row or genome to inspect in Sequence Viewer · use × at right of a row to exclude it from the figure</div>
+            <div class="vq-chart-card__sub" id="tax-atlas-sub">Click any row or genome to inspect in Sequence Viewer · use ☰ at right of a row to choose which contig is drawn · × excludes the row from the figure</div>
           </div>
           <div class="tax-atlas-actions">
             <button class="vq-btn vq-btn--sm tax-restore-btn" type="button" id="tax-restore-hidden" hidden></button>
@@ -1131,6 +1151,7 @@ function _wireControls(el) {
     _st.limit = 40;
     _st.q = '';
     _st.hiddenIds.clear();
+    _st.picked.clear();
     const setVal = (id, val) => { const n = document.getElementById(id); if (n) n.value = String(val); };
     setVal('tax-hierarchy', 'genome');
     setVal('tax-genome', 'all');
@@ -1191,7 +1212,8 @@ function _syncFilterChrome(shown, totalMatching, totalAll) {
     q:          Boolean(_st.q),
   };
   const nHidden = _st.hiddenIds.size;
-  const nActive = Object.values(activeFlags).filter(Boolean).length + (nHidden > 0 ? 1 : 0);
+  const nPicked = [..._st.picked.keys()].filter(k => k.startsWith(_st.groupBy + '::')).length;
+  const nActive = Object.values(activeFlags).filter(Boolean).length + (nHidden > 0 ? 1 : 0) + (nPicked > 0 ? 1 : 0);
   Object.entries(activeFlags).forEach(([k, on]) => {
     const field = document.querySelector(`.tax-controls [data-tax-field="${k}"]`);
     if (field) field.classList.toggle('is-active', on);
@@ -1201,7 +1223,8 @@ function _syncFilterChrome(shown, totalMatching, totalAll) {
     const unitName = { clusters: 'clusters', species: 'species', genus: 'genera', family: 'families', contigs: 'contigs' }[_st.groupBy] || 'rows';
     const trunc = shown < totalMatching ? ` (top ${shown} of ${totalMatching})` : '';
     const hidTxt = nHidden ? ` · ${nHidden} removed` : '';
-    readout.textContent = `${shown} / ${totalAll} ${unitName}${trunc}${hidTxt}`;
+    const pickTxt = nPicked ? ` · ${nPicked} custom contig${nPicked > 1 ? 's' : ''}` : '';
+    readout.textContent = `${shown} / ${totalAll} ${unitName}${trunc}${hidTxt}${pickTxt}`;
     readout.classList.toggle('is-filtered', nActive > 0 || shown < totalAll);
   }
   const restoreBtn = document.getElementById('tax-restore-hidden');
@@ -1267,6 +1290,22 @@ function _rerender() {
 function _drawAtlas() {
   const wrap = document.getElementById('tax-atlas-wrap');
   if (!wrap) return;
+  _closeSeqPicker();
+  // Measure before clearing, and hold the current height while the SVG is rebuilt:
+  // otherwise the page collapses for a reflow and the browser clamps the scroll
+  // position (e.g. jumping back up after removing a row with ×).
+  const W_AVAIL = Math.max(wrap.clientWidth || 0, 1020);
+  const prevScrollLeft = wrap.scrollLeft;
+  if (wrap.offsetHeight) wrap.style.minHeight = wrap.offsetHeight + 'px';
+  try {
+    _drawAtlasInto(wrap, W_AVAIL);
+  } finally {
+    wrap.scrollLeft = prevScrollLeft;
+    wrap.style.minHeight = '';
+  }
+}
+
+function _drawAtlasInto(wrap, W_AVAIL) {
   wrap.innerHTML = '';
 
   const rows = _rowsCache;
@@ -1275,7 +1314,6 @@ function _drawAtlas() {
     return;
   }
 
-  const W_AVAIL = Math.max(wrap.clientWidth || 0, 1020);
   const N = rows.length;
   const ROW_H = N <= 16 ? 40 : N <= 30 ? 34 : 30;
   const ROW_GAP = N <= 16 ? 8 : 6;
@@ -1327,7 +1365,7 @@ function _drawAtlas() {
 
   // Right panel: ORF & HMM domain architecture + interactive remove gutter
   const xOrfStart = xVq + VQ_COL_W + 20;
-  const REMOVE_GUTTER = 26;
+  const REMOVE_GUTTER = 50;   // contig picker (☰) + remove (×) buttons, excluded from exports
   const PAD_R = 14 + REMOVE_GUTTER;
   const orfW = Math.max(240, W_AVAIL - xOrfStart - PAD_R);
   const W = xOrfStart + orfW + PAD_R;
@@ -1363,8 +1401,9 @@ function _drawAtlas() {
   const unitTitle = { clusters: 'Cluster', species: 'Species', genus: 'Genus', family: 'Family', contigs: 'Contig' }[_st.groupBy];
   drawColHead(xRowLbl, unitTitle, 'start');
   if (hasVisibleEve) drawColHead(xEveCol + EVE_COL_W / 2, 'EVE', 'middle');
-  drawColHead(xVq + VQ_COL_W / 2, 'Best VQ', 'middle');
-  drawColHead(xOrfStart, 'Best-VQ Contig ORF & Gene Architecture', 'start');
+  const anyPicked = rows.some(r => r.picked);
+  drawColHead(xVq + VQ_COL_W / 2, anyPicked ? 'VQ' : 'Best VQ', 'middle');
+  drawColHead(xOrfStart, anyPicked ? 'Shown Contig ORF & Gene Architecture' : 'Best-VQ Contig ORF & Gene Architecture', 'start');
 
   // Sample / Metric header for Quantification panel
   if (_ctx.hasQuant) {
@@ -1755,7 +1794,7 @@ function _drawAtlas() {
   const vqG = svg.append('g').attr('class', 'tax-vq');
   rowRects.forEach(rr => {
     const r = rr.row;
-    const sc = r.bestVq;
+    const sc = r.shownVq;
     const pal = _vqBadgeColors(sc);
     const pillW = 36, pillH = 20;
     const px = xVq + (VQ_COL_W - pillW) / 2;
@@ -1997,6 +2036,32 @@ function _drawAtlas() {
       .attr('font-weight', exceedsCap ? 700 : 400)
       .attr('fill', exceedsCap ? '#334155' : '#64748b')
       .text(lenTxt);
+
+    // Interactive per-row contig picker (☰) — only when the row groups several contigs
+    if (r.members.length > 1) {
+      const pxBtn = W - 40;
+      const gPick = svg.append('g')
+        .attr('class', 'tax-row-pick tax-export-hide' + (r.picked ? ' is-picked' : ''))
+        .attr('cursor', 'pointer')
+        .on('click', evt => {
+          evt.stopPropagation();
+          VQ.tooltipHide();
+          _openSeqPicker(r, evt);
+        })
+        .on('mousemove', evt => VQ.tooltipShow(
+          `<div class="vq-tooltip__title">Choose contig to display</div>
+           <div class="vq-tooltip__row"><span class="vq-tooltip__key">Item</span><span>${VQ.esc(r.shortLabel)}</span></div>
+           <div class="vq-tooltip__row"><span class="vq-tooltip__key">Showing</span><span>${VQ.esc(r.best.id)}${r.picked ? ' (manual)' : ' (best VQ)'}</span></div>
+           <div class="vq-tooltip__hint">Click to list the ${r.members.length} contigs of this row</div>`, evt))
+        .on('mouseleave', VQ.tooltipHide);
+      gPick.append('circle')
+        .attr('cx', pxBtn).attr('cy', rr.ym).attr('r', 8.5)
+        .attr('fill', r.picked ? '#dbeafe' : '#f8fafc')
+        .attr('stroke', r.picked ? '#3b82f6' : '#cbd5e1').attr('stroke-width', 1);
+      [-3, 0, 3].forEach(dy => gPick.append('line')
+        .attr('x1', pxBtn - 3.5).attr('y1', rr.ym + dy).attr('x2', pxBtn + 3.5).attr('y2', rr.ym + dy)
+        .attr('stroke', r.picked ? '#1d4ed8' : '#64748b').attr('stroke-width', 1.3).attr('stroke-linecap', 'round'));
+    }
 
     // Interactive per-row remove (×) button — hidden automatically on SVG/PNG export
     const rxBtn = W - 16;
@@ -2488,10 +2553,10 @@ function _rowTooltip(r) {
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Contigs</span><span>${r.nContigs}${_ctx.multi ? ` across ${r.quant.nSamples} sample${r.quant.nSamples > 1 ? 's' : ''}` : ''}</span></div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best VQ-score</span><span>${r.bestVq != null ? r.bestVq : '—'}</span></div>
     ${eveText ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">EVE status</span><span>${esc(eveText)}</span></div>` : ''}
-    <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best contig</span><span>${esc(seq.id)} (${VQ.fmtNum(seq.length)} nt · ${(seq.orfs || []).length} ORFs)</span></div>
+    <div class="vq-tooltip__row"><span class="vq-tooltip__key">${r.picked ? 'Shown contig' : 'Best contig'}</span><span>${esc(seq.id)} (${VQ.fmtNum(seq.length)} nt · ${(seq.orfs || []).length} ORFs${r.picked ? ` · VQ ${r.shownVq != null ? r.shownVq : '—'} · manual pick` : ''})</span></div>
     ${synSummary ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">Synteny genes</span><span>${esc(synSummary)}</span></div>` : ''}
     ${_ctx.hasQuant ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">${_st.metric.toUpperCase()}</span><span>${_fmtQuant(r.metricVal)}</span></div>` : ''}
-    <div class="vq-tooltip__hint">Click to inspect best-VQ contig in Sequence Viewer</div>
+    <div class="vq-tooltip__hint">Click to inspect the ${r.picked ? 'shown' : 'best-VQ'} contig in Sequence Viewer</div>
   `;
 }
 
@@ -2555,7 +2620,7 @@ function _orfTooltip(r, seq, orf, cat, synGene) {
 
 function _buildCsv(rows) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const baseCols = ['group', 'genome_class', 'phylum', 'order', 'family', 'genus', 'species', 'n_contigs', 'best_vq_score', 'eve_status', 'n_eve_members', 'best_contig_id', 'best_contig_length_nt', 'n_orfs', 'n_hmm_domains', 'synteny_genes'];
+  const baseCols = ['group', 'genome_class', 'phylum', 'order', 'family', 'genus', 'species', 'n_contigs', 'best_vq_score', 'eve_status', 'n_eve_members', 'best_contig_id', 'best_contig_length_nt', 'n_orfs', 'n_hmm_domains', 'synteny_genes', 'contig_selection'];
   const quantCols = _ctx.multi
     ? _ctx.samples.map(s => `${s.name}_${_st.metric}`)
     : ['rpm', 'tpm', 'reads'];
@@ -2569,7 +2634,7 @@ function _buildCsv(rows) {
     const base = [
       r.label, r.tax.genome, r.tax.phylum, r.tax.order, r.tax.family, r.tax.genus, r.tax.species,
       r.nContigs, r.bestVq ?? '', r.eve ? r.eve.status : 'none', r.eve ? r.eve.nEve : 0,
-      seq?.id || '', seq?.length || '', nOrfs, nDoms, synGenes,
+      seq?.id || '', seq?.length || '', nOrfs, nDoms, synGenes, r.picked ? 'manual' : 'best_vq',
     ];
     const qVals = _ctx.multi
       ? _ctx.samples.map(s => {
@@ -2587,6 +2652,112 @@ function _buildCsv(rows) {
     lines.push([...base, ...qVals].map(q).join(','));
   });
   return lines.join('\n') + '\n';
+}
+
+// ── Contig picker popover (☰ button of each row) ───────────────────────────
+
+let _picker = null;   // { el, onDoc, onKey }
+
+function _closeSeqPicker() {
+  if (!_picker) return;
+  document.removeEventListener('mousedown', _picker.onDoc, true);
+  document.removeEventListener('keydown', _picker.onKey, true);
+  _picker.el.remove();
+  _picker = null;
+}
+
+function _openSeqPicker(r, evt) {
+  _closeSeqPicker();
+  const esc = VQ.esc;
+  const showSpecies = _st.groupBy !== 'species' && _st.groupBy !== 'contigs';
+  const autoKey = _seqKey(r.autoBest);
+  const shownKey = _seqKey(r.best);
+  const items = r.members.map(s => ({ s, key: _seqKey(s), vq: _vqScore(s), len: +s.length || 0 }))
+    .sort((a, b) => (b.vq ?? -1) - (a.vq ?? -1) || b.len - a.len || String(a.s.id).localeCompare(String(b.s.id)));
+
+  const el = document.createElement('div');
+  el.className = 'tax-pick';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', `Choose contig for ${r.shortLabel}`);
+  el.innerHTML = `
+    <div class="tax-pick__head">
+      <div>
+        <div class="tax-pick__title">Choose contig to display</div>
+        <div class="tax-pick__sub">${esc(r.label)} · ${items.length} contigs</div>
+      </div>
+      <button class="tax-pick__close" type="button" aria-label="Close">×</button>
+    </div>
+    ${items.length > 8 ? '<input class="vq-input vq-input--sm tax-pick__search" type="search" placeholder="Filter contigs…" aria-label="Filter contigs">' : ''}
+    <div class="tax-pick__list">
+      <table class="vq-table tax-pick__table">
+        <thead><tr>
+          <th scope="col">Contig</th>
+          ${_ctx.multi ? '<th scope="col">Sample</th>' : ''}
+          <th scope="col" class="vq-vt-num">Length (nt)</th>
+          <th scope="col" class="vq-vt-num">VQ-score</th>
+        </tr></thead>
+        <tbody>
+          ${items.map(it => {
+            const sp = showSpecies ? _seqTaxonomy(it.s).species : '';
+            const pal = _vqBadgeColors(it.vq);
+            return `
+            <tr data-key="${esc(it.key)}" tabindex="0" class="${it.key === shownKey ? 'is-current' : ''}"
+                data-hay="${esc(`${it.s.id} ${it.s.sample || ''} ${sp}`.toLowerCase())}">
+              <td>
+                <span class="tax-pick__id">${esc(it.s.id)}</span>
+                ${it.key === autoKey ? '<span class="tax-pick__tag">best VQ</span>' : ''}
+                ${it.key === shownKey ? '<span class="tax-pick__tag tax-pick__tag--on">shown</span>' : ''}
+                ${sp && sp !== 'Unclassified' ? `<div class="tax-pick__sp">${esc(sp)}</div>` : ''}
+              </td>
+              ${_ctx.multi ? `<td>${esc(it.s.sample || '—')}</td>` : ''}
+              <td class="vq-vt-num">${it.len ? it.len.toLocaleString() : '—'}</td>
+              <td class="vq-vt-num"><span class="tax-pick__vq" style="background:${pal.bg};border-color:${pal.bd};color:${pal.fg}">${it.vq != null ? it.vq : '—'}</span></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="tax-pick__foot">
+      <span>Click a contig to draw it in the figure</span>
+      <button class="vq-btn vq-btn--sm vq-btn--ghost tax-pick__auto" type="button" ${r.picked ? '' : 'disabled'}>Reset to best VQ</button>
+    </div>`;
+  document.body.appendChild(el);
+
+  // Position next to the clicked button, clamped to the viewport (page coordinates).
+  const pw = el.offsetWidth, ph = el.offsetHeight;
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  let left = evt.clientX - pw - 12;
+  if (left < 8) left = Math.min(vw - pw - 8, evt.clientX + 12);
+  let top = evt.clientY - 24;
+  if (top + ph > vh - 8) top = Math.max(8, vh - ph - 8);
+  el.style.left = (Math.max(8, left) + window.scrollX) + 'px';
+  el.style.top  = (Math.max(8, top) + window.scrollY) + 'px';
+
+  const choose = key => {
+    const k = _pickKey(r.id);
+    if (!key || key === autoKey) _st.picked.delete(k); else _st.picked.set(k, key);
+    _closeSeqPicker();
+    _rerender();
+  };
+  el.querySelectorAll('tbody tr[data-key]').forEach(tr => {
+    tr.addEventListener('click', () => choose(tr.dataset.key));
+    tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(tr.dataset.key); } });
+  });
+  el.querySelector('.tax-pick__auto')?.addEventListener('click', () => choose(null));
+  el.querySelector('.tax-pick__close')?.addEventListener('click', _closeSeqPicker);
+  const search = el.querySelector('.tax-pick__search');
+  search?.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    el.querySelectorAll('tbody tr[data-key]').forEach(tr => { tr.hidden = Boolean(q) && !tr.dataset.hay.includes(q); });
+  });
+
+  const onDoc = e => { if (!el.contains(e.target)) _closeSeqPicker(); };
+  const onKey = e => { if (e.key === 'Escape') _closeSeqPicker(); };
+  document.addEventListener('mousedown', onDoc, true);
+  document.addEventListener('keydown', onKey, true);
+  _picker = { el, onDoc, onKey };
+  (search || el.querySelector('tr.is-current') || el.querySelector('tbody tr'))?.focus({ preventScroll: true });
+  el.querySelector('tr.is-current')?.scrollIntoView({ block: 'nearest' });
 }
 
 window.vqInitTaxonomy = vqInitTaxonomy;

@@ -2974,6 +2974,19 @@ button.ov-wf-cell:hover .ov-wf-pill-box {
                     color: var(--vq-text-2); }
 .clu-divergent    { margin: 6px 0 0; padding-left: 18px; }
 .clu-divergent li { margin: 2px 0; }
+/* Conflict banners (species / EVE) start collapsed: one-line summary, click to expand. */
+.clu-banner--collapsible > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  cursor: pointer; list-style: none; user-select: none;
+}
+.clu-banner--collapsible > summary::-webkit-details-marker { display: none; }
+.clu-banner--collapsible > summary:focus-visible { outline: 2px solid var(--vq-accent); outline-offset: 2px; border-radius: 4px; }
+.clu-banner__count { margin-left: 6px; font-size: 11px; font-weight: 500; opacity: .8; }
+.clu-banner__toggle { flex: none; font-size: 11px; font-weight: 600; color: var(--vq-text-2); white-space: nowrap; }
+.clu-banner__toggle::before { content: 'Show details ▾'; }
+.clu-banner--collapsible[open] .clu-banner__toggle::before { content: 'Hide ▴'; }
+.clu-banner__body { margin-top: 6px; padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
 
 .clu-members-wrap { max-height: 300px; }
 .clu-members-wrap tr.clu-rep td { background: var(--vq-surface-2); font-weight: 600; }
