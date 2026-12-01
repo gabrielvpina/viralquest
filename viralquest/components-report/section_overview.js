@@ -194,6 +194,12 @@ const _WF_SHORT = {
   clusters: 'Clusters', salmon: 'Salmon', seq_quality: 'Seq quality',
   coverage: 'Coverage', eves: 'EVE scan', heuristic: 'Heuristic', llm: 'LLM', export: 'Export',
 };
+const _WF_COMPACT = {
+  parse: 'Parse', orfs: 'ORFs', refseq: 'RefSeq', hmm: 'HMM',
+  nr: 'NR', blastn: 'BLASTn', pfam: 'Pfam', synteny: 'Synt', taxonomy: 'Taxon',
+  clusters: 'Clust', salmon: 'Salmon', seq_quality: 'SeqQC',
+  coverage: 'Cov', eves: 'EVE', heuristic: 'Heur', llm: 'LLM', export: 'Export',
+};
 const _WF_STATUS = {
   done:    { label: 'Completed', color: 'var(--vq-success)', glyph: '✓' },
   partial: { label: 'Partial',   color: 'var(--vq-warning)', glyph: '!' },
@@ -415,52 +421,80 @@ function _renderWorkflowMatrix(samples) {
     const nextRan = c => idx.find(x => x >= c);
     return cols.map((k, c) => {
       const st = l.steps[k];
-      // Success path: a segment between consecutive executed steps takes the
-      // colour of the step it leads into (as in the per-sample flowchart).
-      const seg = (from, to) => {
+      const isFirst = c === 0;
+      const isLast  = c === cols.length - 1;
+      const isSkip  = !st || st.status === 'skipped';
+
+      const segCls = (from, to) => {
         const n = nextRan(to);
-        if (n == null || !idx.some(x => x <= from)) return '';
+        if (n == null || !idx.some(x => x <= from)) return 'ov-wf-rail--dashed';
         const s2 = l.steps[cols[n]].status;
-        return `style="--ov-wf-c:${_wfStatus(s2).color};opacity:${s2 === 'done' ? 0.55 : 0.85}"`;
+        return `ov-wf-rail--${s2}`;
       };
-      const left  = idx.some(x => x < c) && idx.some(x => x >= c) ? seg(c - 1, c) : '';
-      const right = idx.some(x => x <= c) && idx.some(x => x > c) ? seg(c, c + 1) : '';
-      const lines = `${left ? `<span class="ov-wf-line ov-wf-line--l" ${left}></span>` : ''}
-                     ${right ? `<span class="ov-wf-line ov-wf-line--r" ${right}></span>` : ''}`;
+      const leftCls  = isFirst ? 'ov-wf-rail--none' : segCls(c - 1, c);
+      const rightCls = isLast  ? 'ov-wf-rail--none' : segCls(c, c + 1);
+      const arrow    = !isLast ? `
+        <svg class="ov-wf-arrow" width="8" height="8" viewBox="0 0 12 12" fill="none"
+             stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="4 2 8 6 4 10"/>
+        </svg>` : '';
+
       if (!st) {
-        // Column exists because another sample ran it (e.g. Synteny or EVE scan
-        // added via --reload, or a newer pipeline version). Render a clear
-        // skipped-style placeholder instead of an invisible gap in the lane.
         return `
           <div class="ov-wf-cell ov-wf-cell--skipped ov-wf-cell--missing"
                data-wf-missing="${esc(_WF_SHORT[k] || k)}" data-wf-sample="${esc(l.sample)}">
-            ${lines}
-            <span class="ov-wf-dot" style="--ov-wf-c:var(--vq-text-3)"></span>
-            <span class="ov-wf-time">not run</span>
+            <span class="ov-wf-track" aria-hidden="true">
+              <span class="ov-wf-rail ${leftCls}"></span>
+              <span class="ov-wf-dot">–</span>
+              <span class="ov-wf-rail ${rightCls}"></span>
+              ${arrow}
+            </span>
+            <span class="ov-wf-pill-box">
+              <span class="ov-wf-time">–</span>
+            </span>
           </div>`;
       }
+
       const isReloaded = /--reload/i.test(st.message || '');
-      const time = st.status === 'skipped' ? 'skipped'
-        : (st.seconds != null ? _fmtDur(st.seconds) : (isReloaded ? 'reloaded' : 'ran'));
+      const time = st.status === 'skipped' ? '–'
+        : (st.seconds != null ? _fmtDur(st.seconds) : (isReloaded ? 'reload' : 'ran'));
+      const sharePct = (!isSkip && st.seconds != null && l.total > 0)
+        ? Math.max(0, Math.min(100, (st.seconds / l.total) * 100))
+        : 0;
+      const glyph = st.status === 'skipped' ? '–' : _wfStatus(st.status).glyph;
       return `
         <button type="button" class="ov-wf-cell ov-wf-cell--${st.status}${l.legacy ? ' ov-wf-cell--legacy' : ''}"
                 data-wf-lane="${li}" data-wf-key="${esc(k)}">
-          ${lines}
-          <span class="ov-wf-dot" style="--ov-wf-c:${_wfStatus(st.status).color}">${_wfStatus(st.status).glyph}</span>
-          <span class="ov-wf-time">${esc(time)}</span>
+          <span class="ov-wf-track" aria-hidden="true">
+            <span class="ov-wf-rail ${leftCls}"></span>
+            <span class="ov-wf-dot" style="--ov-wf-c:${_wfStatus(st.status).color}">${glyph}</span>
+            <span class="ov-wf-rail ${rightCls}"></span>
+            ${arrow}
+          </span>
+          <span class="ov-wf-pill-box">
+            <span class="ov-wf-time">${esc(time)}</span>
+            <span class="ov-wf-share" aria-hidden="true"><span style="width:${sharePct.toFixed(1)}%"></span></span>
+          </span>
         </button>`;
     }).join('');
   };
 
   host.innerHTML = `
-    <div class="ov-wf-matrix" style="grid-template-columns:minmax(120px,max-content) repeat(${cols.length},minmax(62px,1fr)) minmax(96px,max-content)">
+    <div class="ov-wf-matrix" style="grid-template-columns:minmax(130px,176px) repeat(${cols.length},minmax(44px,1fr)) minmax(66px,82px)">
       <div class="ov-wf-hd ov-wf-hd--sample">Sample</div>
-      ${cols.map(k => `<div class="ov-wf-hd">${esc(_WF_SHORT[k] || k)}</div>`).join('')}
+      ${cols.map((k, ci) => `
+        <div class="ov-wf-hd" title="${esc(_WF_SHORT[k] || k)}">
+          <span class="ov-wf-hd__num">${String(ci + 1).padStart(2, '0')}</span>
+          <span class="ov-wf-hd__lbl">${esc(_WF_COMPACT[k] || _WF_SHORT[k] || k)}</span>
+        </div>`).join('')}
       <div class="ov-wf-hd ov-wf-hd--total">Total</div>
       ${lanes.map((l, li) => `
         <button type="button" class="ov-wf-sample" data-wf-lane="${li}" title="${esc(l.sample)}">
           <span class="ov-wf-sample__name">${esc(l.sample)}</span>
-          ${_wfPill(l.overall === 'legacy' ? 'skipped' : l.overall, _WF_OVERALL_TEXT[l.overall])}
+          <span class="ov-wf-sample__badges">
+            ${_wfPill(l.overall === 'legacy' ? 'skipped' : l.overall, _WF_OVERALL_TEXT[l.overall])}
+            ${l.reloaded ? '<span class="ov-wf-reload-tag" title="Updated via --reload">reload</span>' : ''}
+          </span>
         </button>
         ${laneCells(l, li)}
         <div class="ov-wf-total" data-wf-lane="${li}">
