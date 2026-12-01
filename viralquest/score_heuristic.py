@@ -133,10 +133,28 @@ NOVELTY_DIVERGENT_AA = 40.0
 # viruses one protein hit covers a small fraction of the contig by nature.
 NOVELTY_COV          = 70.0
 
-# False-positive penalty: a dominant BLASTn hit to a non-viral subject at this
-# strength damps the final score by NON_VIRAL_PENALTY (heavy, can override).
+# False-positive / non-viral BLASTn rules (Proposal B):
+#   1. Strong non-viral hit (overrides even secondary viral BLASTn hits).
+#   2. Broad host hit with no competing viral BLASTn hit (related host species).
+#   3. High-identity partial host hit with no competing viral BLASTn hit.
+#   4. Synthetic cloning vector / plasmid contaminant (e.g. MLV RT vector).
+# Any triggered rule damps the score by NON_VIRAL_PENALTY and forces "non-viral".
 FP_ID, FP_COV       = 90.0, 80.0
+FP_HOST_BROAD_ID    = 70.0
+FP_HOST_BROAD_COV   = 50.0
+FP_HOST_HIGH_ID     = 85.0
+FP_HOST_HIGH_COV    = 25.0
+FP_VECTOR_ID        = 90.0
+FP_VECTOR_COV       = 25.0
 NON_VIRAL_PENALTY   = 0.2
+
+# Non-viral classification floors (Proposal B):
+#   - Contigs scoring below VIRAL_SCORE_FLOOR are classified "non-viral".
+#   - Full host-integrated EVEs (status == "EVE" at >=90% id and >=80% cov)
+#     are classified "non-viral" (endogenous host sequence, not exogenous virus).
+VIRAL_SCORE_FLOOR:  int   = 15
+EVE_NON_VIRAL_ID:   float = 90.0
+EVE_NON_VIRAL_COV:  float = 80.0
 
 # Host-genome EVE penalty (--host-genome). Continuous multiplicative damping
 # applied whenever a sequence aligns to the host genome:
@@ -183,6 +201,12 @@ _PARTIAL_TITLE_RE = re.compile(r"\bpartial\b", re.IGNORECASE)
 # inside NCBI brackets) so non-standard BLASTn databases are still classified.
 _VIRAL_RE = re.compile(
     r"vir(?:us|al|idae|ales|inae|oid|ion|aceae)|phage|bacteriophage",
+    re.IGNORECASE,
+)
+
+# Synthetic vector / plasmid contaminant matcher (reagent/cloning vectors).
+_VECTOR_RE = re.compile(
+    r"\b(?:vector|plasmid|cloning|synthetic construct|expression cassette)\b",
     re.IGNORECASE,
 )
 
@@ -506,24 +530,63 @@ def _novelty(
     return "highly-divergent", aa_flags
 
 
+def _non_viral_blastn_reason(
+    fp_hit: BlastnResult | None,
+    viral_bn: BlastnResult | None,
+) -> str | None:
+    """Return a concise reason string if *fp_hit* triggers a non-viral BLASTn
+    false-positive rule (Proposal B), else None."""
+    if fp_hit is None or _looks_viral(fp_hit.stitle):
+        return None
+    if fp_hit.pident >= FP_ID and fp_hit.qcovhsp >= FP_COV:
+        return "dominant non-viral BLASTn hit"
+    if (_VECTOR_RE.search(fp_hit.stitle or "")
+            and fp_hit.pident >= FP_VECTOR_ID and fp_hit.qcovhsp >= FP_VECTOR_COV):
+        return "synthetic vector / plasmid BLASTn hit"
+    if viral_bn is None:
+        if fp_hit.pident >= FP_HOST_BROAD_ID and fp_hit.qcovhsp >= FP_HOST_BROAD_COV:
+            return "broad non-viral host BLASTn hit (no viral BLASTn support)"
+        if fp_hit.pident >= FP_HOST_HIGH_ID and fp_hit.qcovhsp >= FP_HOST_HIGH_COV:
+            return "high-identity non-viral host BLASTn hit (no viral BLASTn support)"
+    return None
+
+
+def _is_full_non_viral_eve(eve_result: EveResult | None) -> bool:
+    """True when a sequence is a high-confidence full host-integrated EVE."""
+    return (
+        eve_result is not None
+        and eve_result.status == "EVE"
+        and eve_result.best_identity >= EVE_NON_VIRAL_ID
+        and eve_result.best_coverage >= EVE_NON_VIRAL_COV
+    )
+
+
 def _classify(
     present: dict[str, float],
     viral_bn: BlastnResult | None,
     bx: BlastxResult | None,
     fp_penalty: float,
+    vq_score: int | None = None,
+    eve_result: EveResult | None = None,
 ) -> str:
-    """Binary viral call: 'viral' when viral evidence holds, else 'non-viral'.
+    """Binary viral call (Proposal B): 'viral' when viral evidence holds, else 'non-viral'.
+
+    Forces 'non-viral' when any of the following hold:
+      1. A false-positive non-viral BLASTn rule triggered (host or vector).
+      2. No viral evidence of any kind (BLASTx, viral BLASTn, or HMM).
+      3. Full host-integrated EVE (status == 'EVE' at >=90% id and >=80% cov).
+      4. Final VQ-score falls below VIRAL_SCORE_FLOOR (15).
 
     Distance to known viruses is expressed orthogonally by ``novelty``
     (known / variant / novel-species / divergent / highly-divergent).
     """
-    # A triggered false-positive penalty overrides everything. Only the
-    # false-positive penalty reaches here — the low-coverage, single-evidence
-    # and EVE penalties lower the numeric score but never change the class.
     if fp_penalty < 1.0:
         return "non-viral"
-    # No viral evidence of any kind.
     if not present:
+        return "non-viral"
+    if _is_full_non_viral_eve(eve_result):
+        return "non-viral"
+    if vq_score is not None and vq_score < VIRAL_SCORE_FLOOR:
         return "non-viral"
     return "viral"
 
@@ -582,14 +645,10 @@ class HeuristicScorer:
         # --- penalties applied AFTER the weighted sum (multiplicative) ---
         # (the low-coverage penalty is already baked into the BLAST components.)
         #
-        # false-positive: dominant BLASTn hit is strongly non-viral → host /
-        # contaminant. This one also forces the "non-viral" classification.
-        fp_penalty = (
-            NON_VIRAL_PENALTY
-            if (fp_hit is not None and not _looks_viral(fp_hit.stitle)
-                and fp_hit.pident >= FP_ID and fp_hit.qcovhsp >= FP_COV)
-            else 1.0
-        )
+        # false-positive: dominant BLASTn hit is non-viral host or cloning vector
+        # (Proposal B tiered rules). Forces the "non-viral" classification.
+        fp_reason = _non_viral_blastn_reason(fp_hit, viral_bn)
+        fp_penalty = NON_VIRAL_PENALTY if fp_reason is not None else 1.0
         # single-evidence: score rests on a single component (no corroboration).
         single_penalty = SINGLE_EVIDENCE_PENALTY if len(present) == 1 else 1.0
         # host-genome EVE alignment: continuous damping based on identity + coverage.
@@ -609,7 +668,10 @@ class HeuristicScorer:
             completeness_bonus, scov_nt, scov_aa = 0.0, None, None
 
         vq_score = int(max(0, min(100, round(raw_score * penalty + completeness_bonus))))
-        classification = _classify(present, viral_bn, bx, fp_penalty)
+        classification = _classify(
+            present, viral_bn, bx, fp_penalty,
+            vq_score=vq_score, eve_result=seq.eve_result,
+        )
         novelty, novelty_flags = _novelty(classification, viral_bn, bx)
         blastn_species = _extract_species(viral_bn.stitle) if viral_bn else ""
         analysis = _build_analysis(
@@ -620,6 +682,19 @@ class HeuristicScorer:
             scov_nt=scov_nt,
             scov_aa=scov_aa,
         )
+        if classification == "non-viral":
+            nv_reasons: list[str] = []
+            if fp_reason:
+                nv_reasons.append(fp_reason)
+            if _is_full_non_viral_eve(seq.eve_result):
+                nv_reasons.append(
+                    f"full host-integrated EVE ({seq.eve_result.best_identity:.1f}% id / "
+                    f"{seq.eve_result.best_coverage:.0f}% cov)"
+                )
+            if vq_score < VIRAL_SCORE_FLOOR and present:
+                nv_reasons.append(f"VQ-score {vq_score} < {VIRAL_SCORE_FLOOR}")
+            if nv_reasons:
+                analysis += f" Classified non-viral ({'; '.join(nv_reasons)})."
         analysis += (f" Novelty: {novelty}"
                      + (f" ({', '.join(novelty_flags)})" if novelty_flags else "") + ".")
 

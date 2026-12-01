@@ -600,8 +600,11 @@ const _NOV_INFO = {
     rule:    ['best BLASTx < 40% aa', 'or no BLAST hit at all, viral HMM domains only (flag hmm-only)'],
   },
   'non-viral': {
-    meaning: 'Not a novelty level: the contig was not called viral.',
-    rule:    ['a non-viral BLASTn hit dominates (≥ 90% nt, ≥ 80% coverage)', 'or the viral evidence is too weak'],
+    meaning: 'Not a novelty level: the contig was called non-viral (host, vector, full EVE, or VQ-score < 15).',
+    rule:    [
+      'non-viral host/vector BLASTn hit dominates (≥ 90%/80%, vector ≥ 90%/25%, or host ≥ 70%/50% or ≥ 85%/25% with no viral BLASTn)',
+      'full host-integrated EVE (≥ 90% id, ≥ 80% cov), VQ-score < 15, or no viral evidence',
+    ],
   },
 };
 const _NOV_FLAGS = {

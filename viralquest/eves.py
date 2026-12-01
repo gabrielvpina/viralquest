@@ -620,6 +620,8 @@ def reconstruct_sequences_from_report(report: dict) -> list[NucSequence]:
             sequence    = sd.get("sequence") or sd.get("sequence_nt") or "",
             sample_name = sd.get("sample_name") or "",
         )
+        if not seq.length and sd.get("length"):
+            seq.length = int(sd["length"])
         seq.is_viral = bool(sd.get("is_viral", True))
         seq.blastx_hits    = [_blastx_from_dict(h) for h in (sd.get("blastx_hits") or [])]
         seq.blastx_nr_hits = [_blastx_from_dict(h) for h in (sd.get("blastx_nr_hits") or [])]

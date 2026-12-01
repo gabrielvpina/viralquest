@@ -2805,11 +2805,11 @@ function _heurInfoHTML() {
     ${_tipRow('', 'A component that is <em>absent</em> is dropped and its weight redistributed over the rest — absent is not the same as zero.')}
     ${_tipRow('', 'Low-coverage penalty ×0.5 inside a BLAST component when the hit covers &lt;30% of the query.')}
     ${_tipRow('', 'Single-evidence penalty ×0.7 when only one component is present (no corroboration).')}
-    ${_tipRow('', 'False-positive penalty ×0.2 when the dominant BLASTn hit is non-viral at ≥90% identity and ≥80% coverage — this one also forces the <strong>non-viral</strong> class.')}
-    ${_tipRow('', 'Host-genome EVE penalty (×0.15 to ×0.70) when --host-genome detects an alignment to the host genome; severe for high identity &amp; coverage and lighter (but still active) for weaker matches.')}
-    ${_tipRow('', 'Short-contig penalty (×0.55 to ×1.00) smoothly damps fragments shorter than 1,000 nt (log curve down to 250 nt) without altering classification or novelty.')}
+    ${_tipRow('', 'False-positive penalty ×0.2 when the dominant BLASTn hit is non-viral (≥90% id &amp; ≥80% cov; synthetic vector/plasmid ≥90% id &amp; ≥25% cov; or host hit ≥70% id &amp; ≥50% cov / ≥85% id &amp; ≥25% cov with no viral BLASTn hit) — forces the <strong>non-viral</strong> class.')}
+    ${_tipRow('', 'Host-genome EVE penalty (×0.15 to ×0.70) when --host-genome detects an alignment to the host genome; full host-integrated EVEs (≥90% id &amp; ≥80% cov) are also classified <strong>non-viral</strong>.')}
+    ${_tipRow('', 'Short-contig penalty (×0.55 to ×1.00) smoothly damps fragments shorter than 1,000 nt (log curve down to 250 nt).')}
     ${_tipRow('', 'Completeness bonus (+0 to +12 pts, capped at 100) rewards exogenous viral contigs ≥1,000 nt that recover 30–85%+ of their viral BLASTn (nt) or BLASTx (aa) reference.')}
-    ${_tipNote('Class: viral when viral evidence holds; non-viral when no viral evidence is present or the dominant BLASTn hit is non-viral. Distance to known viruses is given by the novelty tier.')}`;
+    ${_tipNote('Class: viral when viral evidence holds and VQ-score ≥15; non-viral when no viral evidence is present, a non-viral host/vector BLASTn hit dominates, the contig is a full host-integrated EVE (≥90% id / ≥80% cov), or VQ-score &lt;15.')}`;
 }
 
 // Shared tooltip body for the sequence-quality legend info (?) badge.

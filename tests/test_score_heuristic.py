@@ -304,3 +304,122 @@ class TestLengthPenaltyAndCompletenessBonus:
         assert by["frag_350"]["vq_score"] < 60
         assert by["full_2000"]["components"]["completeness_bonus"] == pytest.approx(12.0)
         assert by["full_2000"]["vq_score"] > by["frag_350"]["vq_score"]
+
+
+# ---------------------------------------------------------------------------
+# Proposal B — refined non-viral classification & --reload rescoring
+# ---------------------------------------------------------------------------
+
+class TestProposalBNonViral:
+    def test_broad_host_blastn_without_viral_blastn_is_non_viral(self):
+        host = bn(76.0, 83, title="PREDICTED: Bactrocera dorsalis acyl-CoA synthetase")
+        out = HeuristicScorer().score([seq_with(blastx=bx(72.0), blastn=host)])[0]
+        assert out.classification == "non-viral"
+        assert out.novelty == "non-viral"
+        assert "broad non-viral host" in out.analysis
+
+    def test_high_identity_partial_host_blastn_without_viral_blastn_is_non_viral(self):
+        host = bn(92.0, 40, title="PREDICTED: Anastrepha obliqua uncharacterized LOC123")
+        out = HeuristicScorer().score([seq_with(blastx=bx(55.0), blastn=host)])[0]
+        assert out.classification == "non-viral"
+        assert out.novelty == "non-viral"
+        assert "high-identity non-viral host" in out.analysis
+
+    def test_broad_host_blastn_does_not_override_when_viral_blastn_also_present(self):
+        s = NucSequence(id="mixed_bn", sequence="A" * 1500)
+        s.is_viral = True
+        s.blastx_nr_hits.append(bx(72.0, coverage=90.0))
+        s.blastn_hits.append(bn(75.0, 55, title="PREDICTED: Bactrocera dorsalis uncharacterized"))
+        s.blastn_hits.append(bn(74.0, 80, title="Drosophila sigmavirus isolate 1"))
+        out = HeuristicScorer().score([s])[0]
+        assert out.classification == "viral"
+
+    def test_synthetic_vector_contaminant_is_non_viral(self):
+        vec = bn(98.2, 30, title="Vector pL0-ChnR-AI, complete sequence")
+        out = HeuristicScorer().score([seq_with(blastx=bx(99.0, coverage=52.0), blastn=vec)])[0]
+        assert out.classification == "non-viral"
+        assert out.novelty == "non-viral"
+        assert out.vq_score < 25
+        assert "synthetic vector / plasmid" in out.analysis
+
+    def test_full_eve_is_non_viral_while_partial_eve_with_strong_viral_support_stays_viral(self):
+        from viralquest.biodata import EveHit, EveResult
+
+        s_full = NucSequence(id="full_eve", sequence="A" * 1500)
+        s_full.is_viral = True
+        s_full.blastx_nr_hits.append(bx(85.0, coverage=95.0))
+        s_full.eve_result = EveResult(
+            status="EVE", best_coverage=92.0, best_identity=97.0,
+            best_evalue=1e-120, best_bit_score=1800.0, host_contig="chr1",
+            hits=[EveHit(
+                qseqid="full_eve", sseqid="chr1", stitle="chr1", qlen=1500, slen=50000,
+                pident=97.0, aln_length=1380, mismatches=40, gap_opens=0,
+                qstart=1, qend=1380, sstart=100, send=1479, strand="+",
+                qcovhsp=92.0, evalue=1e-120, bit_score=1800.0,
+            )],
+        )
+
+        s_part = NucSequence(id="real_sigma", sequence="A" * 12000)
+        s_part.is_viral = True
+        s_part.blastx_nr_hits.append(bx(65.0, coverage=60.0))
+        s_part.blastn_hits.append(bn(68.0, 40, title="Drosophila ananassae sigmavirus"))
+        s_part.eve_result = EveResult(
+            status="EVE-partial", best_coverage=11.0, best_identity=71.0,
+            best_evalue=1e-12, best_bit_score=120.0, host_contig="chr1",
+            hits=[EveHit(
+                qseqid="real_sigma", sseqid="chr1", stitle="chr1", qlen=12000, slen=50000,
+                pident=71.0, aln_length=1320, mismatches=300, gap_opens=5,
+                qstart=1, qend=1320, sstart=100, send=1419, strand="+",
+                qcovhsp=11.0, evalue=1e-12, bit_score=120.0,
+            )],
+        )
+
+        sc_full, sc_part = HeuristicScorer().score([s_full, s_part])
+        assert sc_full.classification == "non-viral"
+        assert "full host-integrated EVE" in sc_full.analysis
+        assert sc_part.classification == "viral"
+
+    def test_low_score_below_floor_is_non_viral(self):
+        # Very weak single-channel BLASTx with tiny coverage → score well below 15
+        s = NucSequence(id="weak_frag", sequence="A" * 300)
+        s.is_viral = True
+        s.blastx_nr_hits.append(bx(28.0, coverage=12.0))
+        out = HeuristicScorer().score([s])[0]
+        assert out.vq_score < 15
+        assert out.classification == "non-viral"
+        assert "VQ-score" in out.analysis
+
+    def test_reload_applies_proposal_b_non_viral_rules(self, tmp_path):
+        import json
+        from unittest.mock import patch
+        from viralquest import cli
+        from viralquest.exporter import ReportExporter
+
+        vec_s = NucSequence(id="vec_1", sequence="ATGC" * 500)
+        vec_s.is_viral = True
+        vec_s.blastx_nr_hits.append(bx(98.0, coverage=60.0))
+        vec_s.blastn_hits.append(bn(98.5, 35, title="Vector pL0-ChnR-AI, complete sequence"))
+
+        real_s = NucSequence(id="real_1", sequence="ATGC" * 500)
+        real_s.is_viral = True
+        real_s.blastx_nr_hits.append(bx(70.0, coverage=95.0))
+        real_s.blastn_hits.append(bn(75.0, 90, title="Bactrocera orthophasmavirus isolate 1"))
+
+        rep = ReportExporter(nr_run=True).export(nuc_seqs=[vec_s, real_s], clusters=[], version="3.0.15")
+        # Simulate pre-Proposal-B JSON where vec_1 was labeled viral with score 83
+        rep["sequences"][0]["heuristic_output"] = {"seq_id": "vec_1", "vq_score": 83, "classification": "viral", "novelty": "variant"}
+        rep["synteny"] = {"references": {}, "clusters": []}
+
+        src = tmp_path / "reload_b_viralquest.json"
+        src.write_text(json.dumps(rep), encoding="utf-8")
+
+        with patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            cli._reload_report(str(src), synteny=False)
+
+        reloaded = json.loads(src.read_text(encoding="utf-8"))
+        by = {s["id"]: s["heuristic_output"] for s in reloaded["sequences"]}
+        assert by["vec_1"]["classification"] == "non-viral"
+        assert by["vec_1"]["novelty"] == "non-viral"
+        assert by["real_1"]["classification"] == "viral"
+        assert reloaded["pipeline_stats"]["heuristic"]["non_viral"] == 1
+        assert reloaded["pipeline_stats"]["heuristic"]["viral"] == 1

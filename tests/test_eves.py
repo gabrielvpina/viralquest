@@ -237,8 +237,11 @@ class TestEveScorePenalty:
         assert "Host-genome EVE penalty" in sc_full.analysis
         assert "(EVE)" in sc_full.analysis
         assert "(EVE-partial)" in sc_part.analysis
-        # Classification remains viral (an EVE is endogenous viral, not a non-viral FP).
-        assert sc_full.classification == "viral"
+        # Proposal B: full host-integrated EVE (>=90% id / >=80% cov) is classified
+        # non-viral, while partial EVE with strong viral support remains viral.
+        assert sc_full.classification == "non-viral"
+        assert sc_part.classification == "viral"
+        assert sc_clean.classification == "viral"
 
     def test_llm_prompt_includes_host_genome_eve_when_present(self):
         dna = _rand_dna(600, seed=2)
@@ -525,8 +528,9 @@ class TestEveReports:
         s2 = _viral_seq("v_exo", dna)
         HeuristicScorer().score([s1, s2])
         report = ReportExporter(nr_run=True).export(nuc_seqs=[s1, s2], clusters=[], version="3.0.15")
-        assert report["pipeline_stats"]["heuristic"]["viral"] == 2
-        assert report["pipeline_stats"]["heuristic"]["non_viral"] == 0
+        # Full EVE (96% id / 91% cov) is classified non-viral (Proposal B), exogenous stays viral
+        assert report["pipeline_stats"]["heuristic"]["viral"] == 1
+        assert report["pipeline_stats"]["heuristic"]["non_viral"] == 1
 
         out_html = tmp_path / "virome_eve.html"
         write_report(report, out_html, d3_js=STUB_D3)
