@@ -1631,6 +1631,13 @@ def _reload_report(target: str, synteny: bool = True, email: str | None = None,
             q["synteny"] = None
         changed = True
 
+    # Refresh RVDB domains from the current (functionally enriched) index.
+    from .hmm import enrich_report_domains
+    n_rvdb = enrich_report_domains(report, str(_DEFAULT_DATA / "hmm-index" / "RVDB-index.json"))
+    if n_rvdb:
+        logger.info(f"--reload: {n_rvdb} RVDB domain annotation(s) refreshed from RVDB-index.json")
+        changed = True
+
     if synteny and report.get("synteny") is None:
         from .setup_env import activate_pixi_env
         from .synteny import backfill_report

@@ -35,7 +35,7 @@ class HmmMetadataLoader:
     _DB_KEYS: dict[str, tuple] = {
         "EggNOG": ("EggNOG_TargetID", "EggNOG_Description", "", ""),
         "Pfam":   ("Pfam_TargetID",   "Pfam_Description",   "Pfam_Type", "Pfam_Details"),
-        "RVDB":   ("RVDB_TargetID",   "RVDB_Description",   "", ""),
+        "RVDB":   ("RVDB_TargetID",   "RVDB_Description",   "RVDB_Type", "RVDB_Details"),
         "Vfam":   ("Vfam_TargetID",   "Vfam_Description",   "", ""),
     }
 
@@ -64,6 +64,32 @@ class HmmMetadataLoader:
         }
         logger.success(f"{len(result)} metadata records loaded for {db_name}.")
         return result
+
+
+def enrich_report_domains(report: dict, rvdb_index: str) -> int:
+    """Refresh RVDB domains already stored in a report JSON from the current
+    RVDB-index.json (description / type / details). Returns how many changed.
+
+    Used by ``--reload`` so reports made before the enriched index (which only
+    carried the LCA taxon as description) gain functional annotation.
+    """
+    meta = HmmMetadataLoader.load(rvdb_index, "RVDB")
+    if not meta:
+        return 0
+    changed = 0
+    for seq in report.get("sequences") or []:
+        for orf in seq.get("orfs") or []:
+            for dom in orf.get("domains") or []:
+                if dom.get("database") != "RVDB":
+                    continue
+                m = meta.get(dom.get("target"))
+                if not m:
+                    continue
+                new = {k: m[k] for k in ("description", "type", "details")}
+                if any(dom.get(k) != v for k, v in new.items()):
+                    dom.update(new)
+                    changed += 1
+    return changed
 
 
 class HmmSequencePreparer:
