@@ -1292,7 +1292,7 @@ function _drawAtlas() {
       cellW = nS <= 4 ? 36 : nS <= 8 ? 26 : nS <= 16 ? 18 : 14;
       quantW = nS * cellW + (nS - 1) * cellGap;
     } else {
-      quantW = 128; // swatch + 1D bar + numeric text
+      quantW = 64; // single log-scaled heat tile with value inside
     }
   }
   const VQ_COL_W = 46;
@@ -1646,54 +1646,32 @@ function _drawAtlas() {
 
   if (_ctx.hasQuant) {
     if (!isMulti) {
-      // Single-sample: 1D log-scaled heat swatch + horizontal proportional bar + numeric readout
-      const maxVal = Math.max(1, ...rows.map(r => r.metricVal || 0));
-      const logMax = Math.log10(maxVal + 1);
-      const swatchW = 14;
-      const barMaxW = quantW - swatchW - 48;
-
+      // Single-sample: clean log-scaled heatmap tile with exact numeric value inside
       rowRects.forEach(rr => {
         const r = rr.row;
         const val = r.metricVal;
         const col = _quantColor(val);
-        const frac = (val != null && val > 0 && logMax > 0) ? Math.log10(val + 1) / logMax : 0;
-        const bw = val > 0 ? Math.max(3, frac * barMaxW) : 0;
+        const isDark = val != null && val >= 45;
+        const txtCol = (val == null || val <= 0) ? '#94a3b8' : (isDark ? '#ffffff' : '#0f172a');
 
         const gq = quantG.append('g')
           .on('mousemove', evt => VQ.tooltipShow(_quantTooltipSingle(r), evt))
           .on('mouseleave', VQ.tooltipHide);
 
-        // Log-scaled color swatch
         gq.append('rect')
-          .attr('x', xQuantStart).attr('y', rr.y0 + 3)
-          .attr('width', swatchW).attr('height', ROW_H - 6)
-          .attr('rx', 3)
+          .attr('x', xQuantStart).attr('y', rr.y0 + 2)
+          .attr('width', quantW).attr('height', ROW_H - 4)
+          .attr('rx', 4)
           .attr('fill', col)
-          .attr('stroke', 'rgba(15,23,42,0.08)').attr('stroke-width', 0.8);
+          .attr('stroke', 'rgba(15,23,42,0.10)').attr('stroke-width', 0.8);
 
-        // Background track + proportional bar
-        const bx = xQuantStart + swatchW + 6;
-        const barH = Math.min(12, ROW_H - 14);
-        const by = rr.ym - barH / 2;
-        gq.append('rect')
-          .attr('x', bx).attr('y', by)
-          .attr('width', barMaxW).attr('height', barH)
-          .attr('rx', 3).attr('fill', '#f1f5f9');
-        if (bw > 0) {
-          gq.append('rect')
-            .attr('x', bx).attr('y', by)
-            .attr('width', bw).attr('height', barH)
-            .attr('rx', 3).attr('fill', col);
-        }
-
-        // Exact formatted value
         gq.append('text')
-          .attr('x', xQuantStart + quantW).attr('y', rr.ym + 4)
-          .attr('text-anchor', 'end')
+          .attr('x', xQuantStart + quantW / 2).attr('y', rr.ym + 3.8)
+          .attr('text-anchor', 'middle')
           .attr('font-family', 'var(--vq-font-mono)')
           .attr('font-size', 10.5)
-          .attr('font-weight', val > 0 ? 600 : 400)
-          .attr('fill', val > 0 ? '#1e293b' : '#94a3b8')
+          .attr('font-weight', val > 0 ? 700 : 400)
+          .attr('fill', txtCol)
           .text(_fmtQuant(val));
       });
     } else {
