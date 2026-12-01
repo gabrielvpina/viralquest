@@ -93,16 +93,18 @@ function vqInitSynteny(report, mountId, opts) {
     : `${n} reference${n !== 1 ? 's' : ''} · ${nOrg} virus${nOrg !== 1 ? 'es' : ''}`;
   el.innerHTML = `
     <div class="vq-section-header">
-      <div class="vq-section-title">
-        ${title}
-        <span class="vq-count-label">${count}</span>
+      <div>
+        <div class="vq-section-title">
+          ${title}
+          <span class="vq-count-label">${count}</span>
+        </div>
+        <div class="vq-section-sub">
+          ${_SY.general
+            ? 'Cross-sample ORF ↔ reference CDS synteny grouped by anchor genome'
+            : 'Genome-level ORF ↔ reference CDS synteny against top viral BLASTn references'}
+        </div>
       </div>
       <div class="vq-section-actions">
-        <label class="vq-filter-check"><input type="checkbox" id="syn-show-all"> Non-canonical ORFs</label>
-        <label class="vq-filter-check"><input type="checkbox" id="syn-refaxis"${_SY.refAxis ? ' checked' : ''}> Align tracks to reference</label>
-        <label class="vq-filter-check" title="Draw no link bands: the gene colours (reference gene families) show the correspondence">
-          <input type="checkbox" id="syn-nolinks"> Hide links</label>
-        <label class="vq-filter-check"><input type="checkbox" id="syn-ident"> Shade links by identity</label>
         <div class="vq-menu" id="syn-export-menu">
           <button class="vq-btn vq-btn--ghost vq-btn--sm" data-menu-toggle type="button">
             Export
@@ -119,28 +121,42 @@ function vqInitSynteny(report, mountId, opts) {
       </div>
     </div>
 
-    <div class="vq-toolbar vq-syn-picker">
-      <button class="vq-btn vq-btn--ghost vq-btn--sm" id="syn-prev" type="button" aria-label="Previous reference">◀</button>
-      <div class="vq-search-wrap">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
-             stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-        </svg>
-        <input class="vq-input" id="syn-search" type="search"
-               placeholder="Filter by virus, accession or sequence ID…" aria-label="Filter references">
+    <div class="vq-syn-controls">
+      <div class="vq-syn-controls__row">
+        <div class="vq-syn-nav">
+          <button class="vq-btn vq-btn--ghost vq-btn--sm" id="syn-prev" type="button" aria-label="Previous reference">◀</button>
+          <span class="vq-syn-pos" id="syn-pos"></span>
+          <button class="vq-btn vq-btn--ghost vq-btn--sm" id="syn-next" type="button" aria-label="Next reference">▶</button>
+        </div>
+        <div class="vq-search-wrap vq-syn-search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input class="vq-input" id="syn-search" type="search"
+                 placeholder="Filter by virus, accession or sequence ID…" aria-label="Filter references">
+        </div>
+        <select class="vq-select vq-syn-select" id="syn-select" aria-label="Synteny cluster"></select>
       </div>
-      <select class="vq-select vq-syn-select" id="syn-select" aria-label="Synteny cluster"></select>
-      <button class="vq-btn vq-btn--ghost vq-btn--sm" id="syn-next" type="button" aria-label="Next reference">▶</button>
-      <span class="vq-count-label" id="syn-pos"></span>
-      <div class="vq-syn-lenfilter" title="Leave out sequences shorter or longer than this (nt) — map, summary, pairs table and export">
-        <span class="vq-syn-lenfilter__label">Length</span>
-        <input class="vq-input vq-input--sm" id="syn-len-min" type="number" min="0" step="100"
-               placeholder="${_fmt(lenRange[0])}" aria-label="Minimum sequence length (nt)">
-        <span aria-hidden="true">–</span>
-        <input class="vq-input vq-input--sm" id="syn-len-max" type="number" min="0" step="100"
-               placeholder="${_fmt(lenRange[1])}" aria-label="Maximum sequence length (nt)">
-        <span class="vq-syn-lenfilter__label">nt</span>
-        <button class="vq-btn vq-btn--ghost vq-btn--sm" id="syn-len-reset" type="button" hidden>Reset</button>
+
+      <div class="vq-syn-controls__row vq-syn-controls__row--sub">
+        <div class="vq-syn-checks">
+          <label class="vq-filter-check"><input type="checkbox" id="syn-show-all"> Non-canonical ORFs</label>
+          <label class="vq-filter-check"><input type="checkbox" id="syn-refaxis"${_SY.refAxis ? ' checked' : ''}> Align tracks to reference</label>
+          <label class="vq-filter-check" title="Draw no link bands: the gene colours (reference gene families) show the correspondence">
+            <input type="checkbox" id="syn-nolinks"> Hide links</label>
+          <label class="vq-filter-check"><input type="checkbox" id="syn-ident"> Shade links by identity</label>
+        </div>
+        <div class="vq-syn-lenfilter" title="Leave out sequences shorter or longer than this (nt) — map, summary, pairs table and export">
+          <span class="vq-syn-lenfilter__label">Length</span>
+          <input class="vq-input vq-input--sm" id="syn-len-min" type="number" min="0" step="100"
+                 placeholder="${_fmt(lenRange[0])}" aria-label="Minimum sequence length (nt)">
+          <span aria-hidden="true">–</span>
+          <input class="vq-input vq-input--sm" id="syn-len-max" type="number" min="0" step="100"
+                 placeholder="${_fmt(lenRange[1])}" aria-label="Maximum sequence length (nt)">
+          <span class="vq-syn-lenfilter__label">nt</span>
+          <button class="vq-btn vq-btn--ghost vq-btn--sm" id="syn-len-reset" type="button" hidden>Reset</button>
+        </div>
       </div>
     </div>
 
@@ -320,10 +336,28 @@ function _render() {
   const body = document.getElementById('syn-body');
   if (!body) return;
   const cur = _current();
+  const nPairs = _pairRows(cur.ref, cur.members).length;
   body.innerHTML = `
     ${_summaryCard(cur)}
-    <div class="vq-card vq-syn-map"><div class="vq-genome-wrap" id="syn-map"></div></div>
-    <div class="vq-card vq-syn-pairs">${_pairsTable(cur.ref, cur.members)}</div>`;
+    <div class="vq-card vq-syn-map">
+      <div class="vq-card__header">
+        <div>
+          <div class="vq-card__title">Synteny Map</div>
+          <div class="vq-chart-card__sub">Hover any ORF or reference CDS to highlight homologous links</div>
+        </div>
+        <span class="vq-panel__count">${cur.members.length} seq${cur.members.length !== 1 ? 's' : ''}</span>
+      </div>
+      <div class="vq-card__body vq-syn-map__body">
+        <div class="vq-genome-wrap" id="syn-map"></div>
+      </div>
+    </div>
+    <div class="vq-card vq-syn-pairs">
+      <div class="vq-card__header">
+        <div class="vq-card__title">ORF ↔ Reference CDS Pairs</div>
+        <span class="vq-panel__count">${nPairs} pair${nPairs !== 1 ? 's' : ''}</span>
+      </div>
+      <div class="vq-card__body" style="padding:0;overflow-x:auto">${_pairsTable(cur.ref, cur.members)}</div>
+    </div>`;
 
   body.querySelectorAll('[data-jump]').forEach(a => a.addEventListener('click', e => {
     e.preventDefault();
