@@ -669,24 +669,34 @@ function _renderFunnel(samples, NOV) {
   VQ.redrawOnResize(host, draw);
 }
 
+function _innerWidth(host, fallback) {
+  if (!host) return fallback;
+  const cs = window.getComputedStyle(host);
+  const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const inner = (host.clientWidth || 0) - pad;
+  return inner > 120 ? Math.floor(inner) : fallback;
+}
+
 function _drawFunnel(host, samples, NOV) {
   const esc    = VQ.esc;
   const stages = _funnelStages(NOV);
   const val    = (s, st) => { const v = s[st.key]; return v == null || isNaN(v) ? null : +v; };
   const maxN   = d3.max(samples, s => d3.max(stages, st => val(s, st) || 0)) || 1;
 
-  const W = Math.max(host.clientWidth || 0, 640);
-  const padL = 150, padR = 16, headH = 28, rowH = 48, barW = 8;
+  const W = _innerWidth(host, 640);
+  const padL = Math.min(150, Math.max(96, Math.round(W * 0.18)));
+  const padR = 12, headH = 28, rowH = 48, barW = 8;
   const H = headH + samples.length * rowH + 4;
-  const lastW = 110;                               // last stage only carries its count
+  const lastW = Math.min(110, Math.max(72, Math.round(W * 0.12)));
   const colW = (W - padL - padR - lastW) / Math.max(1, stages.length - 1);
   const xBar = i => padL + i * colW + 6;
   const hOf  = n => n == null ? 0 : Math.max(3, (Math.log10(n + 1) / Math.log10(maxN + 1)) * (rowH - 10));
 
   host.innerHTML = '';
   const svg = d3.select(host).append('svg')
-    .attr('width', W).attr('height', H).attr('viewBox', `0 0 ${W} ${H}`)
-    .style('display', 'block');
+    .attr('viewBox', `0 0 ${W} ${H}`)
+    .attr('preserveAspectRatio', 'xMinYMin meet')
+    .style('width', '100%').style('height', 'auto').style('display', 'block');
 
   stages.forEach((st, i) => {
     svg.append('text').attr('class', 'ov-funnel__stage')
@@ -860,27 +870,30 @@ function _drawBubbles(host, samples, data, NOV, mode) {
     return e.length ? e.reduce((a, b) => (b[1] > a[1] ? b : a))[0] : null;
   };
 
-  const avail = host.clientWidth || 900;
-  const padL = 190, padR = 150, rowH = 30;
+  const avail = _innerWidth(host, 860);
+  const padL  = Math.min(185, Math.max(116, Math.round(avail * 0.22)));
+  const padR  = Math.min(140, Math.max(98,  Math.round(avail * 0.16)));
+  const rowH  = 30;
   const longest = d3.max(samples, s => s.sample.length) || 6;
-  const minCol = 34;
-  const colW = Math.max(minCol, Math.min(150, (avail - padL - padR) / samples.length));
+  const gridAvail = Math.max(120, avail - padL - padR);
+  const colW  = Math.min(150, gridAvail / Math.max(1, samples.length));
   const rotate = colW < longest * 6.6 + 8;
-  const headH = rotate ? Math.min(120, longest * 5.2 + 22) : 30;
-  const W = Math.max(avail, padL + padR + colW * samples.length);
+  const headH = rotate ? Math.min(115, longest * 5.0 + 22) : 30;
+  const W = avail;
   const gridW = colW * samples.length;
   const H = headH + rows.length * rowH + 6;
 
   const maxV = d3.max(rows, r => d3.max(samples, s => value(r.row.get(s.sample), s.sample))) || 1;
-  const rMax = Math.min(colW, rowH) / 2 - 1.5;
+  const rMax = Math.max(4, Math.min(colW, rowH) / 2 - 1.5);
   const rOf  = d3.scaleSqrt().domain([0, maxV]).range([0, rMax]);
   const xOf  = i => padL + i * colW + colW / 2;
   const yOf  = j => headH + j * rowH + rowH / 2;
 
   host.innerHTML = '';
   const svg = d3.select(host).append('svg')
-    .attr('width', W).attr('height', H).attr('viewBox', `0 0 ${W} ${H}`)
-    .style('display', 'block');
+    .attr('viewBox', `0 0 ${W} ${H}`)
+    .attr('preserveAspectRatio', 'xMinYMin meet')
+    .style('width', '100%').style('height', 'auto').style('display', 'block');
 
   // Column headers (rotated when samples are many / names long).
   samples.forEach((s, i) => {
@@ -1058,11 +1071,12 @@ function _quantiles(vals) {
 
 /** Pixel-sized SVG that fills its host; redrawn by VQ.redrawOnResize. */
 function _pxSvg(host, minW, H) {
-  const W = Math.max(host.clientWidth || 0, minW);
+  const W = _innerWidth(host, minW);
   host.innerHTML = '';
   const svg = d3.select(host).append('svg')
-    .attr('width', W).attr('height', H).attr('viewBox', `0 0 ${W} ${H}`)
-    .style('display', 'block');
+    .attr('viewBox', `0 0 ${W} ${H}`)
+    .attr('preserveAspectRatio', 'xMinYMin meet')
+    .style('width', '100%').style('height', 'auto').style('display', 'block');
   return { svg, W };
 }
 
@@ -1098,9 +1112,12 @@ function _renderLengthDensity(samples) {
 
 function _drawLengthDensity(host, rows) {
   const esc  = VQ.esc;
-  const padL = 140, statW = 76, padR = statW * 3 + 8, rowH = 36, headH = 22, axisH = 24;
+  const rowH = 36, headH = 22, axisH = 24;
   const H = headH + rows.length * rowH + axisH;
   const { svg, W } = _pxSvg(host, 620, H);
+  const padL  = Math.min(140, Math.max(96, Math.round(W * 0.16)));
+  const statW = Math.min(72,  Math.max(52, Math.round(W * 0.075)));
+  const padR  = statW * 3 + 8;
 
   const all  = rows.filter(r => r.q);
   const lo   = d3.min(all, r => r.q.min), hi = d3.max(all, r => r.q.max);
@@ -1225,9 +1242,11 @@ function _renderScoreBoxes(id, samples, key) {
 
 function _drawScoreBoxes(host, rows) {
   const esc  = VQ.esc;
-  const padL = 130, padR = 64, rowH = 34, headH = 8, axisH = 24, boxH = 16;
+  const rowH = 34, headH = 8, axisH = 24, boxH = 16;
   const H = headH + rows.length * rowH + axisH;
   const { svg, W } = _pxSvg(host, 380, H);
+  const padL = Math.min(130, Math.max(88, Math.round(W * 0.22)));
+  const padR = 58;
   const x = d3.scaleLinear().domain([0, 100]).range([padL, W - padR]);
 
   // Score bands (low / mid / high) behind the grid, as in the Run tab gauge.

@@ -22,9 +22,11 @@ let _samples  = [];          // every loaded sample name, report order
 let _seqByGid = new Map();
 let _hasTpm   = false;
 let _hasRpm   = false;
+let _hasEve   = false;
 let _inputReads = new Map();   // sample → library size (reads per million)
 let _state = {
   id: FLOOR_ID, cov: FLOOR_COV, minSamples: 2, agree: 'all', family: 'all', novelty: 'all',
+  eve: 'all', eveConsensus: 'all',
   q: '', sort: 'nSamples', dir: -1, sel: null, matrixMode: 'presence',
 };
 let _view = [];              // clusters passing the filters, table order
@@ -47,6 +49,7 @@ function vqInitClusters(clusters, samples) {
   const seqs = (typeof VQ_REPORT !== 'undefined' ? VQ_REPORT.sequences : null) || [];
   _seqByGid = new Map(seqs.map(s => [s.gid, s]));
   _hasTpm = _clusters.some(c => c.members.some(m => m.tpm != null));
+  _hasEve = _clusters.some(c => c.members.some(m => _memberEveInfo(m).status !== 'none'));
   (samples || []).forEach(s => { if (s.salmon?.input_reads) _inputReads.set(s.sample, s.salmon.input_reads); });
   _hasRpm = _inputReads.size > 0 && _clusters.some(c => c.members.some(m => m.reads != null));
   // RPM compares across samples; TPM only within one, so it is the fallback.
@@ -112,6 +115,21 @@ function vqInitClusters(clusters, samples) {
             <select class="vq-select" id="clu-novelty">
               <option value="all">all</option>
               ${novelties.map(t => `<option value="${t}">${esc(NOV.label[t])}</option>`).join('')}
+            </select>
+          </label>` : ''}
+          ${_hasEve ? `
+          <label>EVE
+            <select class="vq-select" id="clu-eve">
+              <option value="all">all clusters</option>
+              <option value="any">with EVE hits</option>
+              <option value="exogenous">exogenous only</option>
+            </select>
+          </label>
+          <label>EVE consensus
+            <select class="vq-select" id="clu-eve-consensus">
+              <option value="all">all</option>
+              <option value="consensus">all members EVE (consensus)</option>
+              <option value="conflict">EVE conflict (mixed)</option>
             </select>
           </label>` : ''}
           <span class="clu-filters__readout" id="clu-readout"></span>
@@ -181,7 +199,8 @@ function vqInitClusters(clusters, samples) {
   idIn.addEventListener('input', apply);
   covIn.addEventListener('input', apply);
   [['clu-minsamples', 'minSamples', Number], ['clu-agree', 'agree', String],
-   ['clu-family', 'family', String], ['clu-novelty', 'novelty', String]].forEach(([id, key, cast]) =>
+   ['clu-family', 'family', String], ['clu-novelty', 'novelty', String],
+   ['clu-eve', 'eve', String], ['clu-eve-consensus', 'eveConsensus', String]].forEach(([id, key, cast]) =>
     document.getElementById(id)?.addEventListener('change', e => { _state[key] = cast(e.target.value); _rerender(); }));
 
   // ── Table ──
@@ -192,7 +211,7 @@ function vqInitClusters(clusters, samples) {
     const th = e.target.closest('th[data-sort]');
     if (th) {
       const key = th.dataset.sort;
-      const asc = ['gid', 'species', 'family', 'novRank', 'agreeRank'];
+      const asc = ['gid', 'species', 'family', 'novRank', 'agreeRank', 'eveRank'];
       _state.dir = _state.sort === key ? -_state.dir : (asc.includes(key) ? 1 : -1);
       _state.sort = key;
       _rerender();
@@ -224,6 +243,20 @@ function _passing(cluster) {
     m.is_representative || (m.identity >= _state.id && m.coverage >= _state.cov));
 }
 
+/* Per-member host-genome EVE info (from VQ_REPORT.sequences by gid). */
+function _memberEveInfo(m) {
+  const seq = _seqByGid.get(m.gid);
+  const ev  = seq && seq.eve_result && (seq.eve_result.hits || []).length ? seq.eve_result : null;
+  if (!ev) return { status: 'none', host: '', id: null, cov: null };
+  const cov = ev.best_coverage ?? ev.hits?.[0]?.qcovhsp ?? ev.merged_query_coverage ?? null;
+  return {
+    status: ev.status || 'EVE-partial',
+    host:   ev.host_contig || ev.hits?.[0]?.sseqid || '',
+    id:     ev.best_identity ?? ev.hits?.[0]?.pident ?? null,
+    cov:    cov != null ? +cov : null,
+  };
+}
+
 /* Summary of a cluster restricted to its passing members. */
 function _summary(c) {
   const members = _passing(c);
@@ -239,6 +272,16 @@ function _summary(c) {
   });
   const named = members.filter(m => m.species_db === 'nr' || m.species_db === 'refseq');
   const divergent = named.filter(m => m.species && m.species !== c.species).length;
+  const memberEves  = members.map(m => ({ m, ev: _memberEveInfo(m) }));
+  const nEveFull    = memberEves.filter(x => x.ev.status === 'EVE').length;
+  const nEvePartial = memberEves.filter(x => x.ev.status === 'EVE-partial').length;
+  const nEve        = nEveFull + nEvePartial;
+  const nExo        = members.length - nEve;
+  const eveConsensus = nEve === 0 ? 'none'
+                     : nExo > 0 ? 'conflict'
+                     : nEveFull === members.length ? 'consensus-eve'
+                     : 'consensus-partial';
+  const eveRank = { 'conflict': 0, 'consensus-eve': 1, 'consensus-partial': 2, 'none': 3 }[eveConsensus];
   const NOV = window.vqNovelty;
   return {
     c, gid: c.gid, members, rep, bySample,
@@ -255,6 +298,7 @@ function _summary(c) {
     tpm:       _hasTpm ? d3.sum([...bySample.values()], b => b.tpm) : null,
     divergent,
     agreeRank: divergent ? 1 : 0,
+    nEve, nEveFull, nEvePartial, nExo, eveConsensus, eveRank, memberEves,
   };
 }
 
@@ -265,7 +309,12 @@ function _filtered() {
     (_state.agree === 'all' || (_state.agree === 'ok' ? !r.divergent : r.divergent > 0)) &&
     (_state.family === 'all' || r.family === _state.family) &&
     (_state.novelty === 'all' || r.novelty === _state.novelty) &&
-    (!q || `${r.gid} ${r.species} ${r.family} ${[...r.bySample.keys()].join(' ')}`.toLowerCase().includes(q)));
+    (_state.eve === 'all' || (_state.eve === 'any' ? r.nEve > 0 : r.nEve === 0)) &&
+    (_state.eveConsensus === 'all'
+      || (_state.eveConsensus === 'conflict'
+            ? r.eveConsensus === 'conflict'
+            : (r.eveConsensus === 'consensus-eve' || r.eveConsensus === 'consensus-partial'))) &&
+    (!q || `${r.gid} ${r.species} ${r.family} ${r.eveConsensus} ${[...r.bySample.keys()].join(' ')}`.toLowerCase().includes(q)));
   const key = _state.sort, dir = _state.dir;
   return rows.sort((a, b) => {
     const x = a[key], y = b[key];
@@ -312,6 +361,9 @@ function _renderKpis() {
   const core = _view.filter(r => r.nSamples === _samples.length).length;
   const hetero = _view.filter(r => r.divergent > 0).length;
   const largest = _view.reduce((a, r) => (!a || r.size > a.size ? r : a), null);
+  const nEveClu  = _view.filter(r => r.nEve > 0).length;
+  const nEveCons = _view.filter(r => r.eveConsensus === 'consensus-eve' || r.eveConsensus === 'consensus-partial').length;
+  const nEveConf = _view.filter(r => r.eveConsensus === 'conflict').length;
   host.innerHTML = [
     VQ.statChip('Clusters', fmt(_view.length), 'accent',
       _view.length === _clusters.length ? 'shared by ≥2 samples' : `of ${fmt(_clusters.length)} · filters applied`),
@@ -320,8 +372,11 @@ function _renderKpis() {
     VQ.statChip('Shared by All', fmt(core), 'success', `present in all ${_samples.length} samples`),
     VQ.statChip('Species Disagree', fmt(hetero), hetero ? 'warn' : '',
       'members hit a different species'),
-    VQ.statChip('Largest Cluster', largest ? fmt(largest.size) : '—', '',
-      largest ? `${largest.gid} · ${largest.nSamples} samples` : ''),
+    _hasEve
+      ? VQ.statChip('EVE Clusters', fmt(nEveClu), nEveConf ? 'warn' : 'eve',
+          `${fmt(nEveCons)} consensus · ${fmt(nEveConf)} conflict`)
+      : VQ.statChip('Largest Cluster', largest ? fmt(largest.size) : '—', '',
+          largest ? `${largest.gid} · ${largest.nSamples} samples` : ''),
   ].join('');
 }
 
@@ -339,6 +394,54 @@ function _agreePill(r) {
   return r.divergent
     ? `<span class="vq-wf-pill vq-wf-pill--partial" title="${r.divergent} member(s) hit a different species">⚠ ${r.divergent} disagree</span>`
     : `<span class="vq-wf-pill vq-wf-pill--done" title="every named member hits the representative's species">✓ agree</span>`;
+}
+
+function _eveClusterPill(r) {
+  if (r.eveConsensus === 'conflict') {
+    return `<span class="vq-badge clu-eve-conflict" title="EVE conflict: ${r.nEve}/${r.size} member(s) align to host genome, ${r.nExo} exogenous">⚠ EVE conflict (${r.nEve}/${r.size})</span>`;
+  }
+  if (r.eveConsensus === 'consensus-eve') {
+    return `<span class="vq-badge vq-badge--eve" title="EVE consensus: all ${r.size} members flagged as full EVE">EVE (${r.nEve}/${r.size})</span>`;
+  }
+  if (r.eveConsensus === 'consensus-partial') {
+    return `<span class="vq-badge vq-badge--eve-partial" title="EVE consensus: all ${r.size} members align to host (${r.nEveFull} EVE · ${r.nEvePartial} EVE-partial)">EVE-partial (${r.nEve}/${r.size})</span>`;
+  }
+  return '<span class="vq-vt-na">—</span>';
+}
+
+function _eveMemberPill(ev) {
+  const esc = VQ.esc;
+  if (!ev || ev.status === 'none') {
+    return '<span class="vq-vt-na">Exogenous</span>';
+  }
+  const cls = ev.status === 'EVE' ? 'vq-badge--eve' : 'vq-badge--eve-partial';
+  const tip = [
+    ev.host ? `Host: ${ev.host}` : null,
+    ev.id != null ? `${ev.id.toFixed(1)}% id` : null,
+    ev.cov != null ? `${ev.cov.toFixed(1)}% cov` : null,
+  ].filter(Boolean).join(' · ');
+  return `<span class="vq-badge ${cls}" title="${esc(tip)}">${esc(ev.status)}</span>`;
+}
+
+function _eveConsensusBanner(r) {
+  const esc = VQ.esc;
+  if (!_hasEve || r.nEve === 0) return '';
+  if (r.eveConsensus === 'conflict') {
+    const items = r.memberEves.map(({ m, ev }) => {
+      const detail = ev.status !== 'none'
+        ? `${_eveMemberPill(ev)}${ev.host ? ` <span class="vq-td--mono">${esc(ev.host)}</span>` : ''}${ev.id != null ? ` (${ev.id.toFixed(1)}% id · ${ev.cov != null ? ev.cov.toFixed(0) + '% cov' : '—'})` : ''}`
+        : '<span class="vq-badge vq-badge--viral">Exogenous (no host hit)</span>';
+      return `<li><span class="vq-badge">${esc(m.sample)}</span> <span class="vq-td--mono">${esc(m.seq_id)}</span> → ${detail}</li>`;
+    }).join('');
+    return `<div class="clu-banner clu-banner--warn clu-banner--eve-conflict">
+      ⚠ <b>EVE conflict across cluster members:</b> ${r.nEve} of ${r.size} aligned to the host genome while ${r.nExo} did not — check contig length, chimeric flanks or sample-specific integration.
+      <ul class="clu-divergent">${items}</ul>
+    </div>`;
+  }
+  const label = r.eveConsensus === 'consensus-eve'
+    ? `all ${r.size} members flagged as full <b>EVE</b>`
+    : `all ${r.size} members aligned to the host genome (${r.nEveFull} EVE · ${r.nEvePartial} EVE-partial)`;
+  return `<div class="clu-banner clu-banner--eve">✓ <b>EVE consensus:</b> ${label}.</div>`;
 }
 
 /* Identity vs the representative, coloured like the virus table (nt cut-offs). */
@@ -383,6 +486,7 @@ function _renderTable() {
         ${th('minCov', 'Min cov %', 'vq-vt-num')}
         ${th('repLen', 'Rep. length', 'vq-vt-num')}
         ${_hasTpm ? th('tpm', 'TPM', 'vq-vt-num') : ''}
+        ${_hasEve ? th('eveRank', 'EVE') : ''}
         ${th('agreeRank', 'Species agreement')}
       </tr></thead>
       <tbody>
@@ -399,6 +503,7 @@ function _renderTable() {
             ${_covCell(r.minCov)}
             <td class="vq-vt-num">${r.repLen.toLocaleString()}</td>
             ${_hasTpm ? `<td class="vq-vt-num">${_fmtTpm(r.tpm)}</td>` : ''}
+            ${_hasEve ? `<td>${_eveClusterPill(r)}</td>` : ''}
             <td>${_agreePill(r)}</td>
           </tr>`).join('')}
       </tbody>
@@ -516,6 +621,7 @@ function _renderDetail() {
         <div class="clu-detail__pills">
           ${r.family ? `<span class="vq-wf-opt"><span class="vq-wf-opt__k">Family</span>${esc(r.family)}</span>` : ''}
           ${_novPill(r.novelty)}
+          ${_hasEve && r.nEve > 0 ? _eveClusterPill(r) : ''}
           ${_agreePill(r)}
         </div>
       </div>
@@ -544,6 +650,7 @@ function _renderDetail() {
     </div>
 
     <div class="clu-block">${_homogeneityBanner(r.c, r.members)}</div>
+    ${_hasEve && r.nEve > 0 ? `<div class="clu-block">${_eveConsensusBanner(r)}</div>` : ''}
 
     <div class="clu-block">
       <div class="clu-block__title">Members <span>click a contig to open it in the Sequence Viewer</span></div>
@@ -552,16 +659,18 @@ function _renderDetail() {
           <thead><tr>
             <th>Sample</th><th>Contig</th><th class="vq-vt-num">Length (bp)</th>
             <th class="vq-vt-num">Identity %</th><th class="vq-vt-num">Coverage %</th>
+            ${_hasEve ? '<th>EVE</th>' : ''}
             <th>Species (own best hit)</th>${_hasTpm ? '<th class="vq-vt-num">TPM</th>' : ''}
           </tr></thead>
           <tbody>
-            ${r.members.map(m => `
+            ${r.memberEves.map(({ m, ev }) => `
               <tr data-gid="${esc(m.gid)}"${m.is_representative ? ' class="clu-rep"' : ''}>
                 <td>${esc(m.sample)}</td>
                 <td class="vq-td--mono">${esc(m.seq_id)}${m.is_representative ? ' <span class="clu-rep-tag">rep.</span>' : ''}</td>
                 <td class="vq-vt-num">${(m.length || 0).toLocaleString()}</td>
                 ${m.is_representative ? '<td class="vq-vt-num"><span class="vq-vt-na">ref</span></td><td class="vq-vt-num"><span class="vq-vt-na">ref</span></td>'
                                       : _idCell(m.identity) + _covCell(m.coverage)}
+                ${_hasEve ? `<td>${_eveMemberPill(ev)}</td>` : ''}
                 <td class="vq-vt-species${m.species && r.species && m.species !== r.species && (m.species_db === 'nr' || m.species_db === 'refseq') ? ' clu-species--off' : ''}">
                   ${m.species ? esc(m.species) : '<span class="vq-vt-na">—</span>'}
                   ${m.species_db ? `<span class="clu-db">${esc(m.species_db)}</span>` : ''}</td>
