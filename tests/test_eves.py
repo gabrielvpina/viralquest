@@ -24,10 +24,10 @@ from viralquest.biodata import (
 from viralquest.eves import (
     EVE_FULL_COV,
     EVE_FULL_ID,
+    EVE_MIN_COVERAGE,
     EveDetector,
     apply_eve_to_report,
     classify_eve,
-    merge_eve_query_intervals,
     reconstruct_sequences_from_report,
 )
 from viralquest.exporter import ReportExporter, select_confirmed_sequences
@@ -136,28 +136,35 @@ def _viral_seq(
 
 
 # ---------------------------------------------------------------------------
-# Unit tests: interval merging & classification
+# Unit tests: classification & per-HSP coverage filtering
 # ---------------------------------------------------------------------------
 
 class TestEveHelpers:
-    def test_merge_overlapping_and_disjoint_intervals(self):
-        hits = [
-            _make_hit(qstart=10, qend=100),
-            _make_hit(qstart=50, qend=150),    # overlaps → [10..150] = 141 bp
-            _make_hit(qstart=300, qend=399),   # disjoint → 100 bp
-        ]
-        assert merge_eve_query_intervals(hits) == 241
-
-    def test_merge_adjacent_intervals(self):
-        hits = [_make_hit(qstart=1, qend=100), _make_hit(qstart=101, qend=200)]
-        assert merge_eve_query_intervals(hits) == 200
-
     def test_classify_eve_vs_partial(self):
         assert classify_eve(EVE_FULL_COV, EVE_FULL_ID) == "EVE"
         assert classify_eve(95.0, 99.0) == "EVE"
         assert classify_eve(69.9, 99.0) == "EVE-partial"
         assert classify_eve(95.0, 79.9) == "EVE-partial"
         assert classify_eve(25.0, 75.0) == "EVE-partial"
+
+    def test_per_hsp_coverage_keeps_simple_best_hsp_without_merging(self, tmp_path):
+        # Two disjoint 40% HSPs should NOT be merged to 80% — best HSP coverage stays 40% (EVE-partial).
+        dna = _rand_dna(1000, seed=7)
+        seq = _viral_seq("v_split", dna)
+        hits = [
+            _make_hit(qseqid="v_split", qstart=1,   qend=400, qlen=1000, pident=95.0, bit_score=600.0),
+            _make_hit(qseqid="v_split", qstart=501, qend=900, qlen=1000, pident=94.0, bit_score=580.0),
+            # Tiny 5% HSP below EVE_MIN_COVERAGE is dropped
+            _make_hit(qseqid="v_split", qstart=920, qend=969, qlen=1000, pident=98.0, bit_score=90.0),
+        ]
+        det = EveDetector(host_genome=tmp_path / "host.fa", min_coverage=EVE_MIN_COVERAGE)
+        rep = det._attach_and_summarize(hits, [seq])
+        assert rep.eve_count == 0
+        assert rep.partial_count == 1
+        assert seq.eve_result is not None
+        assert seq.eve_result.status == "EVE-partial"
+        assert seq.eve_result.best_coverage == pytest.approx(40.0)
+        assert len(seq.eve_result.hits) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +177,7 @@ class TestEveScorePenalty:
 
     def test_strong_alignment_severe_penalty(self):
         eve = EveResult(
-            status="EVE", merged_query_coverage=95.0, best_identity=99.0,
+            status="EVE", best_coverage=95.0, best_identity=99.0,
             best_evalue=1e-120, best_bit_score=1500.0, host_contig="chr1",
             hits=[_make_hit(pident=99.0, qstart=1, qend=950)],
         )
@@ -178,7 +185,7 @@ class TestEveScorePenalty:
 
     def test_weak_alignment_still_penalised_but_milder(self):
         eve = EveResult(
-            status="EVE-partial", merged_query_coverage=10.0, best_identity=70.0,
+            status="EVE-partial", best_coverage=10.0, best_identity=70.0,
             best_evalue=1e-6, best_bit_score=80.0, host_contig="chr1",
             hits=[_make_hit(pident=70.0, qstart=1, qend=100)],
         )
@@ -197,7 +204,7 @@ class TestEveScorePenalty:
         penalties = []
         for pid, cov in tiers:
             eve = EveResult(
-                status=classify_eve(cov, pid), merged_query_coverage=cov, best_identity=pid,
+                status=classify_eve(cov, pid), best_coverage=cov, best_identity=pid,
                 best_evalue=1e-10, best_bit_score=200.0, host_contig="chr1",
                 hits=[_make_hit(pident=pid, qstart=1, qend=int(cov * 10))],
             )
@@ -211,12 +218,12 @@ class TestEveScorePenalty:
         dna = _rand_dna(1000, seed=1)
         clean = _viral_seq("clean", dna)
         strong_eve = _viral_seq("eve_full", dna, eve=EveResult(
-            status="EVE", merged_query_coverage=95.0, best_identity=98.5,
+            status="EVE", best_coverage=95.0, best_identity=98.5,
             best_evalue=1e-120, best_bit_score=1600.0, host_contig="chr2",
             hits=[_make_hit(qseqid="eve_full", sseqid="chr2", pident=98.5, qstart=1, qend=950)],
         ))
         partial_eve = _viral_seq("eve_part", dna, eve=EveResult(
-            status="EVE-partial", merged_query_coverage=25.0, best_identity=78.0,
+            status="EVE-partial", best_coverage=25.0, best_identity=78.0,
             best_evalue=1e-12, best_bit_score=180.0, host_contig="chr2",
             hits=[_make_hit(qseqid="eve_part", sseqid="chr2", pident=78.0, qstart=1, qend=250)],
         ))
@@ -236,13 +243,14 @@ class TestEveScorePenalty:
     def test_llm_prompt_includes_host_genome_eve_when_present(self):
         dna = _rand_dna(600, seed=2)
         seq = _viral_seq("v_eve", dna, eve=EveResult(
-            status="EVE", merged_query_coverage=90.0, best_identity=96.0,
+            status="EVE", best_coverage=90.0, best_identity=96.0,
             best_evalue=1e-90, best_bit_score=900.0, host_contig="chrX",
             hits=[_make_hit(qseqid="v_eve", sseqid="chrX", pident=96.0, qstart=1, qend=540, qlen=600)],
         ))
         payload = PromptBuilder.build_input(seq, LlmMode.LOW)
         assert payload["host_genome_eve"]["status"] == "EVE"
         assert payload["host_genome_eve"]["host_contig"] == "chrX"
+        assert payload["host_genome_eve"]["best_coverage"] == 90.0
 
 
 # ---------------------------------------------------------------------------
@@ -303,12 +311,12 @@ class TestEveDetectorRealBlastn:
         assert full_eve is not None and full_eve.status == "EVE"
         assert full_eve.host_contig == "chr1"
         assert full_eve.best_hit.strand == "-"
-        assert full_eve.merged_query_coverage >= 90.0
+        assert full_eve.best_coverage >= 90.0
         assert full_eve.best_identity >= 90.0
 
         assert part_eve is not None and part_eve.status == "EVE-partial"
         assert part_eve.host_contig == "chr2"
-        assert 25.0 <= part_eve.merged_query_coverage <= 45.0
+        assert 25.0 <= part_eve.best_coverage <= 45.0
 
         assert clean is None
 
@@ -414,7 +422,7 @@ class TestEveReports:
     def test_single_sample_html_inlines_eve_section_and_viewer_hooks(self, tmp_path):
         dna = _rand_dna(600, seed=55)
         seq = _viral_seq("v1", dna, eve=EveResult(
-            status="EVE", merged_query_coverage=88.0, best_identity=95.0,
+            status="EVE", best_coverage=88.0, best_identity=95.0,
             best_evalue=1e-70, best_bit_score=800.0, host_contig="chr1",
             hits=[_make_hit(qseqid="v1", sseqid="chr1", pident=95.0, qstart=1, qend=528, qlen=600)],
         ))
@@ -436,12 +444,12 @@ class TestEveReports:
     def test_multisample_report_and_sqlite_include_eve_data(self, tmp_path):
         dna = _rand_dna(600, seed=66)
         s1 = _viral_seq("contig_1", dna, eve=EveResult(
-            status="EVE", merged_query_coverage=92.0, best_identity=97.0,
+            status="EVE", best_coverage=92.0, best_identity=97.0,
             best_evalue=1e-90, best_bit_score=1000.0, host_contig="chr1",
             hits=[_make_hit(qseqid="contig_1", sseqid="chr1", pident=97.0, qstart=1, qend=552, qlen=600)],
         ))
         s2 = _viral_seq("contig_2", dna, eve=EveResult(
-            status="EVE-partial", merged_query_coverage=35.0, best_identity=82.0,
+            status="EVE-partial", best_coverage=35.0, best_identity=82.0,
             best_evalue=1e-20, best_bit_score=260.0, host_contig="chr2",
             hits=[_make_hit(qseqid="contig_2", sseqid="chr2", pident=82.0, qstart=100, qend=310, qlen=600)],
         ))
@@ -510,7 +518,7 @@ class TestEveReports:
         # Single-sample HTML contains the orthogonal EVE axis markers in Virome
         dna = _rand_dna(600, seed=77)
         s1 = _viral_seq("v_eve", dna, eve=EveResult(
-            status="EVE", merged_query_coverage=91.0, best_identity=96.0,
+            status="EVE", best_coverage=91.0, best_identity=96.0,
             best_evalue=1e-80, best_bit_score=900.0, host_contig="chr1",
             hits=[_make_hit(qseqid="v_eve", sseqid="chr1", pident=96.0, qstart=1, qend=546, qlen=600)],
         ))
@@ -536,7 +544,7 @@ class TestEveReports:
     def test_multisample_workflow_reconciles_reloaded_samples(self, tmp_path):
         dna = _rand_dna(600, seed=88)
         s1 = _viral_seq("c1", dna, eve=EveResult(
-            status="EVE", merged_query_coverage=90.0, best_identity=96.0,
+            status="EVE", best_coverage=90.0, best_identity=96.0,
             best_evalue=1e-80, best_bit_score=900.0, host_contig="chr1",
             hits=[_make_hit(qseqid="c1", sseqid="chr1", pident=96.0, qstart=1, qend=540, qlen=600)],
         ))

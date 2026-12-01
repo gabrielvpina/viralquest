@@ -211,13 +211,13 @@ class PromptBuilder:
             eve = seq.eve_result
             best = eve.best_hit
             host_eve = {
-                "status":                eve.status,
-                "host_contig":           eve.host_contig,
-                "best_identity":         eve.best_identity,
-                "merged_query_coverage": eve.merged_query_coverage,
-                "e_value":               _round_evalue(eve.best_evalue),
-                "viral_region":          f"{best.qstart}-{best.qend}" if best else None,
-                "host_region":           f"{best.sstart}-{best.send} ({best.strand})" if best else None,
+                "status":        eve.status,
+                "host_contig":   eve.host_contig,
+                "best_identity": eve.best_identity,
+                "best_coverage": eve.best_coverage,
+                "e_value":       _round_evalue(eve.best_evalue),
+                "viral_region":  f"{best.qstart}-{best.qend}" if best else None,
+                "host_region":   f"{best.sstart}-{best.send} ({best.strand})" if best else None,
             }
 
         payload = {

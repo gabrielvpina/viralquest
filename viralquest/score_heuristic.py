@@ -138,7 +138,7 @@ NON_VIRAL_PENALTY   = 0.2
 
 # Host-genome EVE penalty (--host-genome). Continuous multiplicative damping
 # applied whenever a sequence aligns to the host genome:
-#   - Strong alignments (high identity and high merged coverage) receive a
+#   - Strong alignments (high identity and high HSP coverage) receive a
 #     severe penalty (EVE_PENALTY_SEVERE = 0.15, an 85% score reduction).
 #   - Weaker alignments (lower identity / coverage) relax smoothly toward
 #     EVE_PENALTY_MILD = 0.70 (still a 30% penalty — the penalty never
@@ -263,7 +263,7 @@ def _eve_penalty(eve: EveResult | None) -> float:
 
     Returns 1.0 when no host alignment is present. Otherwise computes a
     continuous damping factor in [EVE_PENALTY_SEVERE, EVE_PENALTY_MILD]:
-      * strong host alignments (high identity & high merged query coverage)
+      * strong host alignments (high identity & high HSP query coverage)
         get a severe penalty (down to EVE_PENALTY_SEVERE = 0.15);
       * weaker alignments relax monotonically toward EVE_PENALTY_MILD = 0.70,
         so a penalty always remains in place.
@@ -271,7 +271,7 @@ def _eve_penalty(eve: EveResult | None) -> float:
     if eve is None or not eve.hits:
         return 1.0
     id_s  = _ramp(eve.best_identity, EVE_ID_LO, EVE_ID_HI) / 100.0
-    cov_s = _ramp(eve.merged_query_coverage, EVE_COV_LO, EVE_COV_HI) / 100.0
+    cov_s = _ramp(eve.best_coverage, EVE_COV_LO, EVE_COV_HI) / 100.0
     strength = EVE_ID_FRAC * id_s + EVE_COV_FRAC * cov_s
     factor = EVE_PENALTY_MILD - strength * (EVE_PENALTY_MILD - EVE_PENALTY_SEVERE)
     return round(max(EVE_PENALTY_SEVERE, min(EVE_PENALTY_MILD, factor)), 4)
@@ -335,7 +335,7 @@ def _build_analysis(
         parts.append(
             f"Host-genome EVE penalty x{eve_penalty:g} applied ({eve.status}): "
             f"aligned to host contig '{eve.host_contig}' at {eve.best_identity:.1f}% identity / "
-            f"{eve.merged_query_coverage:.1f}% merged coverage."
+            f"{eve.best_coverage:.1f}% coverage."
         )
     if applied:
         w = ", ".join(f"{k} {applied[k]*100:.0f}%" for k in applied)

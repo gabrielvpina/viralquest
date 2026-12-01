@@ -539,13 +539,13 @@ class EveHit:
 @dataclass(slots=True)
 class EveResult:
     """Host-genome EVE detection summary attached to one NucSequence."""
-    status:                str            # "EVE" | "EVE-partial"
-    merged_query_coverage: float          # non-overlapping % of viral seq aligned to host
-    best_identity:         float          # % identity of the top-scoring hit
-    best_evalue:           float          # e-value of the top-scoring hit
-    best_bit_score:        float          # bit score of the top-scoring hit
-    host_contig:           str            # sseqid of the top-scoring hit
-    hits:                  list[EveHit] = field(default_factory=list)
+    status:         str            # "EVE" | "EVE-partial"
+    best_coverage:  float          # single-HSP query coverage (%) of the top-scoring hit
+    best_identity:  float          # % identity of the top-scoring hit
+    best_evalue:    float          # e-value of the top-scoring hit
+    best_bit_score: float          # bit score of the top-scoring hit
+    host_contig:    str            # sseqid of the top-scoring hit
+    hits:           list[EveHit] = field(default_factory=list)
 
     @property
     def best_hit(self) -> EveHit | None:

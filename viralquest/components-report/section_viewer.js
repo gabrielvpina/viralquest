@@ -1085,9 +1085,10 @@ function _seqCard(seq) {
   const nrCount      = (seq.blastx_nr_hits || []).length;
   const blastKind    = _defaultBlastKind(seq);
   const eve          = (seq.eve_result && (seq.eve_result.hits || []).length) ? seq.eve_result : null;
+  const eveCov       = eve ? (eve.best_coverage ?? eve.hits?.[0]?.qcovhsp ?? eve.merged_query_coverage ?? 0) : 0;
   const eveBadge     = eve
     ? `<span class="vq-badge ${eve.status === 'EVE' ? 'vq-badge--eve' : 'vq-badge--eve-partial'}"
-             title="Host genome alignment (${esc(eve.status)}): ${esc(eve.host_contig)} · ${eve.best_identity.toFixed(1)}% identity · ${eve.merged_query_coverage.toFixed(1)}% merged coverage">${esc(eve.status)}</span>`
+             title="Host genome alignment (${esc(eve.status)}): ${esc(eve.host_contig)} · ${eve.best_identity.toFixed(1)}% identity · ${(+eveCov).toFixed(1)}% coverage">${esc(eve.status)}</span>`
     : '';
   const novTier      = _seqFilterNovelty(seq);
   const novFlags     = (seq.heuristic_output?.novelty === novTier ? seq.heuristic_output.novelty_flags : []) || [];
@@ -1474,7 +1475,7 @@ function _eveBlastTable(eve) {
       <thead>
         <tr>
           <th>Host contig</th><th>Title</th><th>Identity</th>
-          <th>HSP Cov</th><th>E-value</th><th>Bit score</th><th>Viral range</th><th>Host range</th>
+          <th>Coverage</th><th>E-value</th><th>Bit score</th><th>Viral range</th><th>Host range</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>

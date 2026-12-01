@@ -299,7 +299,6 @@ CREATE TABLE eve_hits (
     host_length        INTEGER,
     pct_identity       REAL,
     qcovhsp            REAL,
-    merged_coverage    REAL,
     aln_length         INTEGER,
     qstart             INTEGER,
     qend               INTEGER,
@@ -420,7 +419,7 @@ def _analysis_rows(q: dict, refs: dict) -> dict[str, list[tuple]]:
                 rank, eve.get("status"),
                 eh.get("sseqid"), eh.get("stitle"), eh.get("slen"),
                 _num(eh.get("pident")), _num(eh.get("qcovhsp")),
-                _num(eve.get("merged_query_coverage")), eh.get("aln_length"),
+                eh.get("aln_length"),
                 eh.get("qstart"), eh.get("qend"), eh.get("sstart"), eh.get("send"),
                 eh.get("strand"), _num(eh.get("evalue")), _num(eh.get("bit_score")),
             ))
@@ -537,7 +536,7 @@ def _insert_extra(con, extra: dict[str, list[tuple]], n_key: int, n_salmon_key: 
     con.executemany(f"INSERT OR IGNORE INTO coverage VALUES ({ph(n_key + 9)})", extra["coverage"])
     con.executemany(f"INSERT OR IGNORE INTO seq_quality VALUES ({ph(n_key + 9)})", extra["seq_quality"])
     con.executemany(f"INSERT INTO synteny_hits VALUES ({ph(n_key + 16)})", extra["synteny"])
-    con.executemany(f"INSERT OR IGNORE INTO eve_hits VALUES ({ph(n_key + 16)})", extra["eve"])
+    con.executemany(f"INSERT OR IGNORE INTO eve_hits VALUES ({ph(n_key + 15)})", extra["eve"])
     con.executemany(f"INSERT OR IGNORE INTO quantification VALUES ({ph(n_salmon_key + 8)})", extra["quantification"])
     con.executemany(f"INSERT INTO host_viral_hits VALUES ({ph(n_salmon_key + 8)})", extra["host_viral"])
 
@@ -734,7 +733,6 @@ CREATE TABLE eve_hits (
     host_length        INTEGER,
     pct_identity       REAL,
     qcovhsp            REAL,
-    merged_coverage    REAL,
     aln_length         INTEGER,
     qstart             INTEGER,
     qend               INTEGER,

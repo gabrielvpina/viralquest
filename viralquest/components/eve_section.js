@@ -260,6 +260,14 @@ function _renderContent() {
 
 // ── KPI chips ──────────────────────────────────────────────────────────────
 
+function _eveBestCov(eve) {
+  if (!eve) return 0;
+  if (eve.best_coverage != null) return +eve.best_coverage;
+  if (eve.hits && eve.hits.length && eve.hits[0].qcovhsp != null) return +eve.hits[0].qcovhsp;
+  if (eve.merged_query_coverage != null) return +eve.merged_query_coverage;
+  return 0;
+}
+
 function _renderKpis(seqs) {
   const wrap = document.getElementById('eve-kpis');
   if (!wrap) return;
@@ -279,7 +287,7 @@ function _renderKpis(seqs) {
     ? (seqs.reduce((a, s) => a + (s.eve_result.best_identity || 0), 0) / seqs.length).toFixed(1) + '%'
     : '—';
   const meanCov = seqs.length
-    ? (seqs.reduce((a, s) => a + (s.eve_result.merged_query_coverage || 0), 0) / seqs.length).toFixed(1) + '%'
+    ? (seqs.reduce((a, s) => a + _eveBestCov(s.eve_result), 0) / seqs.length).toFixed(1) + '%'
     : '—';
 
   const totalConfirmed = _STATE.allSeqs.length;
@@ -288,13 +296,13 @@ function _renderKpis(seqs) {
     ${VQ.statChip('Flagged EVEs', VQ.fmtNum(seqs.length), 'eve',
         `${VQ.pct(seqs.length, totalConfirmed)} of ${VQ.fmtNum(totalConfirmed)} sequences · ${totalHits} HSP${totalHits !== 1 ? 's' : ''}`)}
     ${VQ.statChip('Full EVE', VQ.fmtNum(nFull), 'eve',
-        '≥70% merged cov & ≥80% identity')}
+        '≥70% cov & ≥80% identity')}
     ${VQ.statChip('EVE-partial', VQ.fmtNum(nPartial), 'warn',
         'partial or divergent host match')}
     ${VQ.statChip('Host Contigs Hit', VQ.fmtNum(contigs.size), 'accent',
         _STATE.hostGenomes[0] || 'host genome')}
     ${VQ.statChip('Mean Best Identity', meanId, '',
-        `mean merged coverage ${meanCov}`)}
+        `mean best coverage ${meanCov}`)}
   `;
 }
 
@@ -646,7 +654,7 @@ function _viralOverviewSVG(seqs, containerWidth) {
   const TRACK = 15;
 
   const sorted = [...seqs].sort(
-    (a, b) => (b.eve_result.merged_query_coverage - a.eve_result.merged_query_coverage)
+    (a, b) => (_eveBestCov(b.eve_result) - _eveBestCov(a.eve_result))
            || (b.eve_result.best_identity - a.eve_result.best_identity)
   );
   const maxLen = d3.max(sorted, s => s.length || 1) || 1;
@@ -722,7 +730,7 @@ function _viralOverviewSVG(seqs, containerWidth) {
       .attr('x', drawW + 10).attr('y', TRACK / 2 + 3.5)
       .attr('font-size', 9.5).attr('font-family', 'var(--vq-font-mono)')
       .attr('fill', 'var(--vq-text-2)')
-      .text(`${eve.status} · ${eve.best_identity.toFixed(1)}% id · ${eve.merged_query_coverage.toFixed(0)}% cov`);
+      .text(`${eve.status} · ${eve.best_identity.toFixed(1)}% id · ${_eveBestCov(eve).toFixed(0)}% cov`);
   });
 
   return svg.node();
@@ -757,7 +765,6 @@ function _tableRows(seqs) {
         strand:     h.strand || '+',
         pident:     h.pident,
         qcovhsp:    h.qcovhsp,
-        mergedCov:  eve.merged_query_coverage,
         alnLength:  h.aln_length,
         evalue:     h.evalue,
         bit_score:  h.bit_score,
@@ -806,8 +813,7 @@ function _renderTable(seqs) {
     { key: 'sstart',     label: 'Host Region (nt)',  num: true },
     { key: 'strand',     label: 'Strand' },
     { key: 'pident',     label: 'Identity %',        num: true },
-    { key: 'qcovhsp',    label: 'HSP Cov %',         num: true },
-    { key: 'mergedCov',  label: 'Merged Cov %',      num: true },
+    { key: 'qcovhsp',    label: 'Coverage %',        num: true },
     { key: 'alnLength',  label: 'Aln Len',           num: true },
     { key: 'evalue',     label: 'E-value',           num: true },
     { key: 'bit_score',  label: 'Bit Score',         num: true },
@@ -823,7 +829,7 @@ function _renderTable(seqs) {
   const trs = rows.map(r => {
     const badgeCls = r.status === 'EVE' ? 'vq-badge--eve' : 'vq-badge--eve-partial';
     const idBarW   = Math.max(0, Math.min(100, r.pident || 0));
-    const covBarW  = Math.max(0, Math.min(100, r.mergedCov || 0));
+    const covBarW  = Math.max(0, Math.min(100, r.qcovhsp || 0));
     return `
       <tr>
         ${_STATE.isMulti ? `<td class="vq-td--mono">${esc(r.sample)}</td>` : ''}
@@ -844,10 +850,9 @@ function _renderTable(seqs) {
             <span class="vq-eve-bar"><span style="width:${idBarW}%;background:${_identityColor(r.pident)}"></span></span>
           </span>
         </td>
-        <td class="vq-td--num">${r.qcovhsp.toFixed(1)}%</td>
         <td class="vq-td--num">
           <span class="vq-eve-metric">
-            <span>${r.mergedCov.toFixed(1)}%</span>
+            <span>${r.qcovhsp.toFixed(1)}%</span>
             <span class="vq-eve-bar"><span style="width:${covBarW}%;background:var(--vq-eve)"></span></span>
           </span>
         </td>
@@ -894,7 +899,7 @@ function _exportCsv() {
     'viral_seq_id', 'eve_flag', 'family', 'species', 'viral_length',
     'host_contig', 'host_title', 'host_length',
     'qstart', 'qend', 'sstart', 'send', 'strand',
-    'pident', 'qcovhsp', 'merged_query_coverage', 'aln_length',
+    'pident', 'qcovhsp', 'aln_length',
     'evalue', 'bit_score', 'vq_score',
   ];
   const lines = [header.join(',')];
@@ -904,7 +909,7 @@ function _exportCsv() {
       r.seqId, r.status, r.family, r.species, r.qlen,
       r.hostContig, r.hostTitle, r.slen,
       r.qstart, r.qend, r.sstart, r.send, r.strand,
-      r.pident, r.qcovhsp, r.mergedCov, r.alnLength,
+      r.pident, r.qcovhsp, r.alnLength,
       r.evalue, r.bit_score, r.vqScore,
     ];
     lines.push(vals.map(csvCell).join(','));
@@ -926,8 +931,7 @@ function _hitTooltipHTML(seq, eve, h) {
       <span class="vq-tooltip__key">Viral region</span><span>${h.qstart.toLocaleString()}–${h.qend.toLocaleString()} / ${(seq.length || h.qlen || 0).toLocaleString()} nt</span>
       <span class="vq-tooltip__key">Host region</span><span>${h.sstart.toLocaleString()}–${h.send.toLocaleString()} (${esc(h.strand)})</span>
       <span class="vq-tooltip__key">Identity</span><span>${h.pident.toFixed(1)}%</span>
-      <span class="vq-tooltip__key">HSP coverage</span><span>${h.qcovhsp.toFixed(1)}%</span>
-      <span class="vq-tooltip__key">Merged coverage</span><span>${eve.merged_query_coverage.toFixed(1)}%</span>
+      <span class="vq-tooltip__key">Coverage</span><span>${h.qcovhsp.toFixed(1)}%</span>
       <span class="vq-tooltip__key">Aln length</span><span>${h.aln_length.toLocaleString()} bp</span>
       <span class="vq-tooltip__key">E-value</span><span>${h.evalue != null ? h.evalue.toExponential(1) : '—'}</span>
       <span class="vq-tooltip__key">Bit score</span><span>${h.bit_score != null ? Math.round(h.bit_score) : '—'}</span>

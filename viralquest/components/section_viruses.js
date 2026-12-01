@@ -769,7 +769,7 @@ function _contigRows(viral) {
       eveRank:  eve === 'EVE' ? 0 : eve === 'EVE-partial' ? 1 : 2,
       eveHost:  ev ? (ev.host_contig || eveHit?.host_contig || eveHit?.sseqid || '') : '',
       eveId:    ev ? (ev.best_identity ?? eveHit?.pident ?? null) : null,
-      eveCov:   ev ? (ev.merged_query_coverage ?? null) : null,
+      eveCov:   ev ? (ev.best_coverage ?? ev.hits?.[0]?.qcovhsp ?? ev.merged_query_coverage ?? null) : null,
       family:   s.taxonomy?.family || '',
       genome:   s.taxonomy?.genome || '',
       length:   s.length || 0,

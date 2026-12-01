@@ -49,13 +49,11 @@ EVE_MAX_HITS_PER_SEQ: int  = 10
 # Per-HSP hit filters (discard tiny / very weak random matches)
 EVE_MIN_ALN_LEN:     int   = 50     # minimum alignment length (bp)
 EVE_MIN_IDENTITY:    float = 70.0   # minimum nucleotide percent identity (%)
-
-# Per-sequence minimum merged query coverage (%) to be flagged as EVE / EVE-partial
-EVE_MIN_COVERAGE:    float = 10.0
+EVE_MIN_COVERAGE:    float = 10.0   # minimum single-HSP query coverage (%)
 
 # Classification threshold: "EVE" (full / strong host integration) vs "EVE-partial"
-EVE_FULL_COV:        float = 70.0   # merged query coverage >= 70%
-EVE_FULL_ID:         float = 80.0   # best-hit identity >= 80%
+EVE_FULL_COV:        float = 70.0   # best-HSP query coverage >= 70%
+EVE_FULL_ID:         float = 80.0   # best-HSP identity >= 80%
 
 # BLASTn tabular output format (column order is coupled to _parse_tsv)
 _OUTFMT = (
@@ -67,43 +65,17 @@ _TSV_HEADERS = (
     "qseqid", "status", "sseqid", "stitle", "qlen", "slen",
     "pident", "aln_length", "mismatches", "gap_opens",
     "qstart", "qend", "sstart", "send", "strand",
-    "qcovhsp", "merged_qcov", "evalue", "bit_score",
+    "qcovhsp", "evalue", "bit_score",
 )
 
 
 # ===========================================================================
-# Interval merging & classification helpers
+# Classification helper
 # ===========================================================================
 
-def merge_eve_query_intervals(hits: list[EveHit]) -> int:
-    """
-    Merge 1-based inclusive query-coordinate intervals across multiple HSPs and
-    return the total number of non-overlapping aligned bases.
-    """
-    if not hits:
-        return 0
-
-    intervals = sorted(
-        (min(h.qstart, h.qend), max(h.qstart, h.qend))
-        for h in hits
-    )
-
-    merged = 0
-    cur_start, cur_end = intervals[0]
-    for start, end in intervals[1:]:
-        if start <= cur_end + 1:
-            cur_end = max(cur_end, end)
-        else:
-            merged += cur_end - cur_start + 1
-            cur_start, cur_end = start, end
-
-    merged += cur_end - cur_start + 1
-    return merged
-
-
-def classify_eve(merged_coverage: float, best_identity: float) -> str:
-    """Return ``'EVE'`` for strong full-contig alignments, else ``'EVE-partial'``."""
-    if merged_coverage >= EVE_FULL_COV and best_identity >= EVE_FULL_ID:
+def classify_eve(best_coverage: float, best_identity: float) -> str:
+    """Return ``'EVE'`` for strong full-contig HSP alignments, else ``'EVE-partial'``."""
+    if best_coverage >= EVE_FULL_COV and best_identity >= EVE_FULL_ID:
         return "EVE"
     return "EVE-partial"
 
@@ -414,6 +386,8 @@ class EveDetector:
                 continue
             if hit.pident < self.min_identity:
                 continue
+            if hit.qcovhsp < self.min_coverage:
+                continue
             by_query[hit.qseqid].append(hit)
 
         eve_count = 0
@@ -429,23 +403,17 @@ class EveDetector:
             ranked = sorted(hits, key=lambda h: (h.bit_score, h.pident), reverse=True)
             kept   = ranked[:self.max_hits_per_seq]
 
-            qlen = seq.length or (kept[0].qlen if kept else 0)
-            merged_bases = merge_eve_query_intervals(kept)
-            merged_cov   = round(min(100.0, (merged_bases / qlen) * 100.0), 2) if qlen > 0 else 0.0
-
-            if merged_cov < self.min_coverage:
-                continue
-
-            best = kept[0]
-            status = classify_eve(merged_cov, best.pident)
+            best     = kept[0]
+            best_cov = round(min(100.0, float(best.qcovhsp)), 2)
+            status   = classify_eve(best_cov, best.pident)
             seq.eve_result = EveResult(
-                status                = status,
-                merged_query_coverage = merged_cov,
-                best_identity         = best.pident,
-                best_evalue           = best.evalue,
-                best_bit_score        = best.bit_score,
-                host_contig           = best.sseqid,
-                hits                  = kept,
+                status         = status,
+                best_coverage  = best_cov,
+                best_identity  = best.pident,
+                best_evalue    = best.evalue,
+                best_bit_score = best.bit_score,
+                host_contig    = best.sseqid,
+                hits           = kept,
             )
 
             if status == "EVE":
@@ -505,7 +473,7 @@ class EveDetector:
                         h.qlen, h.slen, h.pident, h.aln_length,
                         h.mismatches, h.gap_opens, h.qstart, h.qend,
                         h.sstart, h.send, h.strand, h.qcovhsp,
-                        eve.merged_query_coverage, h.evalue, h.bit_score,
+                        h.evalue, h.bit_score,
                     ])
         logger.info(f"EVE alignments table → {out_path}")
         return out_path
