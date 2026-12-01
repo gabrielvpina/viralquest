@@ -25,6 +25,7 @@ preview.html
 ui-tests/
 commit-hist.md
 teste-multisample/
+U-RVDB*.sqlite
 
 # Quarto docs site (rendered output)
 docs-md/_site/
