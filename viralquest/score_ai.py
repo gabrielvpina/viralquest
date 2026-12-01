@@ -70,7 +70,8 @@ def _domain_dict(d: HmmDomain) -> dict:
         "e_value":     _round_evalue(d.e_value),
         "description": d.description,
     }
-    if d.type:                      # empty for RVDB / Vfam / EggNOG
+    # Empty for Vfam / EggNOG; RVDB's type is the LCA taxon, already in its description.
+    if d.type and d.type not in (d.description or ""):
         r["type"] = d.type
     return r
 
