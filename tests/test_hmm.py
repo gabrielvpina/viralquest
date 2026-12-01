@@ -126,6 +126,32 @@ class TestHmmMetadataLoader:
         json_file.write_text(json.dumps(data))
         result = HmmMetadataLoader.load(str(json_file), "RVDB")
         assert "RVDB001" in result
+        assert result["RVDB001"]["type"] == ""
+
+    def test_load_rvdb_enriched(self, tmp_path):
+        data = [{"RVDB_TargetID": "FAM000674", "RVDB_Description": "capping (Riboviria)",
+                 "RVDB_Type": "Riboviria", "RVDB_Details": "HMM 2,131 aa · 457 seqs"}]
+        json_file = tmp_path / "rvdb.json"
+        json_file.write_text(json.dumps(data))
+        r = HmmMetadataLoader.load(str(json_file), "RVDB")["FAM000674"]
+        assert r["type"] == "Riboviria"
+        assert r["details"].startswith("HMM 2,131 aa")
+
+    def test_enrich_report_domains(self, tmp_path):
+        from viralquest.hmm import enrich_report_domains
+        idx = tmp_path / "rvdb.json"
+        idx.write_text(json.dumps([{"RVDB_TargetID": "FAM1", "RVDB_Description": "nucleocapsid (Riboviria)",
+                                    "RVDB_Type": "Riboviria", "RVDB_Details": "d"}]))
+        report = {"sequences": [{"orfs": [{"domains": [
+            {"database": "RVDB", "target": "FAM1", "description": "Riboviria", "type": "", "details": ""},
+            {"database": "RVDB", "target": "FAM9", "description": "x", "type": "", "details": ""},
+            {"database": "Pfam", "target": "FAM1", "description": "keep", "type": "", "details": ""},
+        ]}]}]}
+        assert enrich_report_domains(report, str(idx)) == 1
+        doms = report["sequences"][0]["orfs"][0]["domains"]
+        assert doms[0]["description"] == "nucleocapsid (Riboviria)" and doms[0]["type"] == "Riboviria"
+        assert doms[1]["description"] == "x" and doms[2]["description"] == "keep"
+        assert enrich_report_domains(report, str(idx)) == 0
 
     def test_load_vfam(self, tmp_path):
         data = [{"Vfam_TargetID": "Vfam001", "Vfam_Description": "Coat protein"}]
