@@ -22,6 +22,8 @@ release-feat.md
 # dev
 example.json
 preview.html
+ui-tests/
+commit-hist.md
 
 # Quarto docs site (rendered output)
 docs-md/_site/

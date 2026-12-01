@@ -231,6 +231,14 @@ def _build_parser():
              "self-BLASTn repeats, jellyfish k-mer score and dot plot). It runs "
              "by default on the confirmed viral sequences, with or without --reads.")
 
+    # EVE detection ────────────────────────────────────────────────────────────
+    eve = parser.add_argument_group("EVE detection (optional)")
+    eve.add_argument("--host-genome", dest="host_genome", type=str,
+        default=None, metavar="GENOME.fasta",
+        help="Host genome nucleotide FASTA (plain or .gz) for Endogenous Viral "
+             "Element (EVE) detection via BLASTn. Runs before scoring on confirmed "
+             "viral sequences (NR or non-NR) and penalises scores for host matches.")
+
     # AI scoring ───────────────────────────────────────────────────────────────
     ai = parser.add_argument_group("AI scoring (optional)")
     ai.add_argument("--model-type", dest="model_type",
@@ -402,6 +410,18 @@ def _show_rich_help() -> None:
     console.print()
 
     console.print(Panel(
+        "[bold cyan]--host-genome[/]    [dim]GENOME.fasta[/]\n"
+        "  Host genome nucleotide FASTA (plain or .gz) for Endogenous Viral\n"
+        "  Element (EVE) screening via BLASTn. Aligns confirmed viral sequences\n"
+        "  (with or without --nr-db) against the host genome before scoring,\n"
+        "  flags matches as [bold]EVE[/] / [bold]EVE-partial[/], penalises their VQ score,\n"
+        "  and unlocks the EVEs tab in the HTML report.",
+        title="[bold magenta]EVE DETECTION (optional)[/bold magenta]",
+        border_style="magenta", width=85, box=box.ROUNDED,
+    ))
+    console.print()
+
+    console.print(Panel(
         "[bold cyan]--model-type[/]   [dim]ollama | openai | anthropic | google[/]\n"
         "  AI provider for LLM viral sequence scoring.\n\n"
         "[bold cyan]--model-name[/]   [dim]MODEL[/]\n"
@@ -489,6 +509,8 @@ def _validate_args(args, console) -> None:
         errors.append("--llm-tokens requires --model-type to be set.")
     if args.nr_db and not Path(args.nr_db).exists():
         errors.append(f"NR database not found: {args.nr_db}")
+    if args.host_genome and not Path(args.host_genome).exists():
+        errors.append(f"host genome file not found: {args.host_genome}")
     if args.cap3 and platform.system() == "Darwin" and not shutil.which("cap3"):
         errors.append(
             "--cap3 is unavailable: CAP3 has no native macOS build on bioconda "
@@ -645,6 +667,7 @@ class _LiveScreen:
         ]))
         grid.add_row("", "  ".join([
             mod("reads", o["reads"], reads),
+            mod("EVE",   o.get("host_genome"), o.get("host_genome") or ""),
             mod("LLM",   o["llm"],   o["llm"] or ""),
         ]))
         return grid
@@ -828,6 +851,8 @@ def _build_steps(args) -> list[str]:
         steps.append("Sequence quality  —  dustmask · self-BLAST · jellyfish")
     if args.reads:
         steps.append("Read coverage profiling")
+    if args.host_genome:
+        steps.append(f"EVE detection  —  {Path(args.host_genome).name}")
     steps.append("Heuristic scoring  —  rule-based vq_score")
     if args.model_type and args.model_name:
         token_tag = f"[{args.llm_tokens}]" if args.llm_tokens else ""
@@ -854,6 +879,7 @@ def _workflow_options(args) -> dict:
         "reads":            [Path(r).name for r in (args.reads or [])],
         "read_type":        args.read_type if args.reads else None,
         "transcriptome":    Path(args.transcriptome).name if args.transcriptome else None,
+        "host_genome":      Path(args.host_genome).name if args.host_genome else None,
         "skip_salmon":      bool(args.skip_salmon),
         "skip_seq_quality": bool(args.skip_seq_quality),
         "llm":              (f"{args.model_type} / {args.model_name}"
@@ -1259,6 +1285,29 @@ def _run_pipeline(args):
     else:
         _skip("coverage", "Read coverage profiling", "--reads not set")
 
+    # ── 10c. EVE detection against host genome (optional) ─────────────────────
+    # Runs right before heuristic & LLM scoring so alignments to the host genome
+    # penalise the viral score. Applies identically in both NR and non-NR modes.
+    eve_report = None
+    if args.host_genome:
+        t = time.time()
+        from .eves import EveDetector
+        from .exporter import select_confirmed_sequences
+        viral_for_eve = select_confirmed_sequences(seqs, force=args.force, nr_run=bool(args.nr_db))
+        eve_report = EveDetector(
+            host_genome=args.host_genome,
+            threads=args.cpu,
+        ).run(viral_seqs=viral_for_eve, outdir=organizer.eves_dir)
+        yield from _tick(t, "eves", {
+            "Host genome": eve_report.host_genome,
+            "Queried":     eve_report.queried,
+            "EVE":         eve_report.eve_count,
+            "EVE-partial": eve_report.partial_count,
+            "Host hits":   eve_report.total_hits,
+        })
+    else:
+        _skip("eves", "EVE detection", "--host-genome not set")
+
     # ── 11. Heuristic scoring (always; no LLM, no NR, no API key) ─────────────
     # Scores exactly the sequences the exporter will emit, so the report's
     # mandatory heuristic field is populated for every exported sequence.
@@ -1323,6 +1372,7 @@ def _run_pipeline(args):
         cap3=cap3_info,
         blastn=blastn_info,
         synteny_refs=synteny_refs,
+        eve_report=eve_report,
     )
     # The export step is recorded before the JSON is written so the workflow
     # it carries is complete (JSON write time itself is not included).
@@ -1369,6 +1419,7 @@ def _run_pipeline(args):
     args._result_features_dir = organizer.features_dir
     args._result_fastas_dir   = organizer.fastas_dir
     args._result_reads_dir    = organizer.reads_dir if organizer.reads_dir.is_dir() else None
+    args._result_eve_dir      = organizer.eves_dir if args.host_genome else None
 
 
 # ── Default mode (plain loguru) ───────────────────────────────────────────────
@@ -1485,6 +1536,7 @@ def _log_summary(args, timings: dict) -> None:
         ("Viral contigs FASTA",       getattr(args, "_result_viral_fasta",  None)),
         ("FASTAs",                    getattr(args, "_result_fastas_dir",   None)),
         ("Feature tables",            getattr(args, "_result_features_dir", None)),
+        ("EVE results",               getattr(args, "_result_eve_dir",      None)),
         ("Read data",                 getattr(args, "_result_reads_dir",    None)),
         ("JSON report",               getattr(args, "_result_json",         None)),
         ("HTML report",               getattr(args, "_result_html",         None)),
@@ -1536,15 +1588,17 @@ def _find_report_json(target: str) -> Path:
 
 
 def _reload_report(target: str, synteny: bool = True, email: str | None = None,
-                   threads: int = 2) -> Path:
+                   threads: int = 2, host_genome: str | None = None) -> Path:
     """Rebuild <stem>_viralquest.html (and the results workbook / SQLite) next
     to the JSON with the current components.
 
     A report older than 3.0.9 first gets its ORFs re-called (partial ORFs;
     domains carried over). A report without the synteny section (older
     versions, --no-synteny, or just re-called ORFs) then gets it — GenBank
-    references + DIAMOND blastp, written to features/synteny/. The JSON is
-    updated in place. --no-synteny skips the synteny step.
+    references + DIAMOND blastp, written to features/synteny/. When
+    ``--host-genome`` is supplied, sequences are screened against the host
+    genome with ``EveDetector`` and re-scored by ``HeuristicScorer`` to apply
+    EVE penalties. The JSON is updated in place.
     """
     import json
     from loguru import logger
@@ -1584,6 +1638,73 @@ def _reload_report(target: str, synteny: bool = True, email: str | None = None,
         logger.info("--reload: report has no synteny section — running the synteny step")
         changed |= backfill_report(report, json_path.parent / "features" / "synteny",
                                    email=email, threads=threads) is not None
+
+    if host_genome:
+        host_path = Path(host_genome)
+        if not host_path.exists():
+            raise FileNotFoundError(f"--host-genome: file not found: {host_genome}")
+        from .eves import apply_eve_to_report
+        from .setup_env import activate_pixi_env
+
+        activate_pixi_env()
+        logger.info(f"--reload: host genome  → {host_path}")
+        t_eve = time.time()
+        eve_report = apply_eve_to_report(
+            report,
+            host_genome=host_path,
+            outdir=json_path.parent / "features" / "eves",
+            threads=threads,
+        )
+        wf = (report.get("pipeline_stats") or {}).get("workflow")
+        if isinstance(wf, dict):
+            opts = wf.setdefault("options", {})
+            opts["host_genome"] = host_path.name
+            steps = wf.get("steps")
+            if isinstance(steps, list):
+                eve_sec = round(time.time() - t_eve, 2)
+                eve_step = {
+                    "key":     "eves",
+                    "label":   f"EVE detection  —  {host_path.name}",
+                    "status":  "done",
+                    "seconds": eve_sec,
+                    "details": {
+                        "Host genome": eve_report.host_genome,
+                        "Queried":     eve_report.queried,
+                        "EVE":         eve_report.eve_count,
+                        "EVE-partial": eve_report.partial_count,
+                        "Host hits":   eve_report.total_hits,
+                    },
+                    "message": "added via --reload --host-genome",
+                }
+                idx = next((i for i, s in enumerate(steps) if s.get("key") == "eves"), None)
+                if idx is not None:
+                    steps[idx] = eve_step
+                else:
+                    heur_idx = next(
+                        (i for i, s in enumerate(steps) if s.get("key") in ("heuristic", "llm", "export")),
+                        len(steps),
+                    )
+                    steps.insert(heur_idx, eve_step)
+                # Ensure heuristic step reflects the re-scoring too.
+                h_idx = next((i for i, s in enumerate(steps) if s.get("key") == "heuristic"), None)
+                if h_idx is not None:
+                    steps[h_idx].setdefault("details", {})["Scored"] = len(report.get("sequences") or [])
+                    if not steps[h_idx].get("message"):
+                        steps[h_idx]["message"] = "re-scored via --reload --host-genome"
+                else:
+                    ins = next((i for i, s in enumerate(steps) if s.get("key") in ("llm", "export")), len(steps))
+                    steps.insert(ins, {
+                        "key":     "heuristic",
+                        "label":   "Heuristic scoring",
+                        "status":  "done",
+                        "seconds": 0.0,
+                        "details": {"Scored": len(report.get("sequences") or [])},
+                        "message": "added via --reload --host-genome",
+                    })
+                step_sum = round(sum(s.get("seconds") or 0.0 for s in steps), 2)
+                wf["total_seconds"] = round(max(float(wf.get("total_seconds") or 0.0), step_sum), 2)
+        changed = True
+
     if changed:
         ReportExporter.write(report, json_path)
     html_report.write_report(report, html_path)
@@ -1621,12 +1742,14 @@ def main() -> None:
         _show_rich_help()
         sys.exit(0)
 
-    # Dev-only: rebuild the HTML from an existing JSON — needs no tools or DBs.
+    # Dev-only: rebuild the HTML from an existing JSON — needs no tools or DBs
+    # unless --host-genome is also given (which runs BLASTn EVE detection).
     if args.reload is not None:
         try:
             _reload_report(args.reload, synteny=not args.no_synteny,
-                           email=args.blastn_online, threads=args.cpu or 2)
-        except (FileNotFoundError, ValueError) as exc:   # ValueError covers bad JSON
+                           email=args.blastn_online, threads=args.cpu or 2,
+                           host_genome=args.host_genome)
+        except (FileNotFoundError, ValueError, RuntimeError) as exc:   # ValueError covers bad JSON
             console.print(f"[bold red]ERROR:[/bold red] {exc}")
             sys.exit(1)
         sys.exit(0)

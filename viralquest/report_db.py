@@ -289,11 +289,33 @@ CREATE TABLE host_viral_hits (
     transcript_tpm     REAL,
     transcript_reads   REAL
 );
+CREATE TABLE eve_hits (
+    dataset            TEXT NOT NULL,
+    gid                TEXT NOT NULL,
+    rank               INTEGER NOT NULL,
+    status             TEXT,              -- EVE | EVE-partial
+    host_contig        TEXT,
+    host_title         TEXT,
+    host_length        INTEGER,
+    pct_identity       REAL,
+    qcovhsp            REAL,
+    merged_coverage    REAL,
+    aln_length         INTEGER,
+    qstart             INTEGER,
+    qend               INTEGER,
+    sstart             INTEGER,
+    send               INTEGER,
+    strand             TEXT,
+    e_value            REAL,
+    bit_score          REAL,
+    PRIMARY KEY (dataset, gid, rank)
+);
 CREATE INDEX idx_sequences_sample  ON sequences (dataset, sample);
 CREATE INDEX idx_sequences_family  ON sequences (family);
 CREATE INDEX idx_sequences_species ON sequences (species);
 CREATE INDEX idx_domains_gid       ON domains (dataset, gid);
 CREATE INDEX idx_members_gid       ON cluster_members (dataset, gid);
+CREATE INDEX idx_eve_gid           ON eve_hits (dataset, gid);
 """
 
 
@@ -362,9 +384,9 @@ def _child_rows(q: dict) -> dict[str, list[tuple]]:
 
 
 def _analysis_rows(q: dict, refs: dict) -> dict[str, list[tuple]]:
-    """Coverage / sequence-quality / synteny rows of one sequence, without key columns.
+    """Coverage / sequence-quality / synteny / EVE rows of one sequence, without key columns.
     *refs*: that sample's synteny references (accession → reference record)."""
-    out: dict[str, list[tuple]] = {"coverage": [], "seq_quality": [], "synteny": []}
+    out: dict[str, list[tuple]] = {"coverage": [], "seq_quality": [], "synteny": [], "eve": []}
     c = q.get("coverage")
     if c:
         out["coverage"].append((c.get("length"), _num(c.get("mean_depth")), _num(c.get("max_depth")),
@@ -391,6 +413,17 @@ def _analysis_rows(q: dict, refs: dict) -> dict[str, list[tuple]]:
                                _num(h.get("evalue")), _num(h.get("bit_score")), h.get("q_start"), h.get("q_end"),
                                h.get("s_start"), h.get("s_end"), _num(h.get("q_cov")), _num(h.get("s_cov")),
                                ref_nt[0] + 1 if ref_nt[0] is not None else None, ref_nt[1]))
+    eve = q.get("eve_result")
+    if eve and eve.get("hits"):
+        for rank, eh in _ranked(eve.get("hits"), "bit_score"):
+            out["eve"].append((
+                rank, eve.get("status"),
+                eh.get("sseqid"), eh.get("stitle"), eh.get("slen"),
+                _num(eh.get("pident")), _num(eh.get("qcovhsp")),
+                _num(eve.get("merged_query_coverage")), eh.get("aln_length"),
+                eh.get("qstart"), eh.get("qend"), eh.get("sstart"), eh.get("send"),
+                eh.get("strand"), _num(eh.get("evalue")), _num(eh.get("bit_score")),
+            ))
     return out
 
 
@@ -450,7 +483,7 @@ def write_sqlite(report: dict, path: Path, sample_reports=None) -> Path:
         refs_by_sample = {s.sample: ((s.report.get("synteny") or {}).get("references") or {})
                           for s in sample_reports or []}
         extra: dict[str, list[tuple]] = {"coverage": [], "seq_quality": [], "synteny": [],
-                                         "quantification": [], "host_viral": []}
+                                         "eve": [], "quantification": [], "host_viral": []}
         for smp in sample_reports or []:
             for k, rs in _salmon_rows(smp.salmon_quant).items():
                 extra[k] += [(ds, smp.sample) + r for r in rs]
@@ -504,6 +537,7 @@ def _insert_extra(con, extra: dict[str, list[tuple]], n_key: int, n_salmon_key: 
     con.executemany(f"INSERT OR IGNORE INTO coverage VALUES ({ph(n_key + 9)})", extra["coverage"])
     con.executemany(f"INSERT OR IGNORE INTO seq_quality VALUES ({ph(n_key + 9)})", extra["seq_quality"])
     con.executemany(f"INSERT INTO synteny_hits VALUES ({ph(n_key + 16)})", extra["synteny"])
+    con.executemany(f"INSERT OR IGNORE INTO eve_hits VALUES ({ph(n_key + 16)})", extra["eve"])
     con.executemany(f"INSERT OR IGNORE INTO quantification VALUES ({ph(n_salmon_key + 8)})", extra["quantification"])
     con.executemany(f"INSERT INTO host_viral_hits VALUES ({ph(n_salmon_key + 8)})", extra["host_viral"])
 
@@ -691,10 +725,31 @@ CREATE TABLE host_viral_hits (
     transcript_tpm     REAL,
     transcript_reads   REAL
 );
+CREATE TABLE eve_hits (
+    seq_id             TEXT NOT NULL,
+    rank               INTEGER NOT NULL,
+    status             TEXT,              -- EVE | EVE-partial
+    host_contig        TEXT,
+    host_title         TEXT,
+    host_length        INTEGER,
+    pct_identity       REAL,
+    qcovhsp            REAL,
+    merged_coverage    REAL,
+    aln_length         INTEGER,
+    qstart             INTEGER,
+    qend               INTEGER,
+    sstart             INTEGER,
+    send               INTEGER,
+    strand             TEXT,
+    e_value            REAL,
+    bit_score          REAL,
+    PRIMARY KEY (seq_id, rank)
+);
 CREATE INDEX idx_sequences_family  ON sequences (family);
 CREATE INDEX idx_sequences_species ON sequences (species);
 CREATE INDEX idx_domains_seq       ON domains (seq_id);
 CREATE INDEX idx_members_seq       ON cluster_members (seq_id);
+CREATE INDEX idx_eve_seq           ON eve_hits (seq_id);
 """
 
 
@@ -719,7 +774,7 @@ def write_sample_sqlite(report: dict, path: Path) -> Path:
         con.executescript(SAMPLE_SCHEMA)
         con.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
         rows = {"blastx": [], "blastn": [], "blastn_taxonomy": [], "orfs": [], "domains": []}
-        extra = {"coverage": [], "seq_quality": [], "synteny": [], **_salmon_rows(sq)}
+        extra = {"coverage": [], "seq_quality": [], "synteny": [], "eve": [], **_salmon_rows(sq)}
         refs = (report.get("synteny") or {}).get("references") or {}
         seq_rows = []
         for q in report.get("sequences", []) or []:

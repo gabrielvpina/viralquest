@@ -85,6 +85,7 @@ def _render_template(report_data: dict, d3_js: str) -> str:
         "{{VQ_VIRUSES_REPORT}}": _read("section_viruses_report.js"),
         "{{VQ_QUANT}}":          _read("section_quant.js"),
         "{{VQ_SYNTENY}}":        (_SAMPLE_COMPONENTS / "section_synteny.js").read_text(encoding="utf-8"),
+        "{{VQ_EVE}}":            (_SAMPLE_COMPONENTS / "eve_section.js").read_text(encoding="utf-8"),
     }
 
     html = template

@@ -46,6 +46,7 @@ class OutputOrganizer:
         self.hmm_dir         = self.features_dir / "hmm"
         self.synteny_dir     = self.features_dir / "synteny"
         self.seq_quality_dir = self.features_dir / "seq_quality"
+        self.eves_dir        = self.features_dir / "eves"
         self.cap3_dir        = self.features_dir / "cap3"
         self.reads_dir       = outdir / "reads"
         self.coverage_dir    = self.reads_dir / "coverage"

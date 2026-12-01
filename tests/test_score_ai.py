@@ -233,9 +233,9 @@ class TestPromptBuilderSystemPrompt:
         assert "field_extraction" in data
         assert "blastn_species" in data["field_extraction"]
 
-    def test_all_three_classifications_defined(self):
+    def test_binary_classifications_defined(self):
         data = json.loads(PromptBuilder.system_prompt())
-        assert set(data["classification"]) == {"viral-known", "viral-unknown", "non-viral"}
+        assert set(data["classification"]) == {"viral", "non-viral"}
 
     def test_same_prompt_for_both_modes(self):
         # system prompt is mode-independent; data volume is controlled in build_input
@@ -429,17 +429,22 @@ class TestResponseParser:
         return ResponseParser.parse(raw, seq_id, model, mode)
 
     def test_valid_json_parsed_correctly(self):
-        r = self._parse(good_response(85, "viral-known", "Good evidence.", "Influenza A virus"))
+        r = self._parse(good_response(85, "viral", "Good evidence.", "Influenza A virus"))
         assert r.vq_score        == 85
-        assert r.classification  == "viral-known"
+        assert r.classification  == "viral"
         assert r.analysis        == "Good evidence."
         assert r.blastn_species  == "Influenza A virus"
         assert r.error is None
 
-    def test_all_three_classifications_accepted(self):
-        for cls in ("viral-known", "viral-unknown", "non-viral"):
+    def test_binary_classifications_accepted(self):
+        for cls in ("viral", "non-viral"):
             r = self._parse(good_response(cls=cls))
             assert r.classification == cls
+
+    def test_legacy_viral_known_and_unknown_normalised_to_viral(self):
+        for legacy in ("viral-known", "viral-unknown", "Viral Known", "viral_known", " VIRAL-UNKNOWN "):
+            r = self._parse(good_response(cls=legacy))
+            assert r.classification == "viral"
 
     def test_score_clamped_below_zero(self):
         r = self._parse(good_response(vq=-10))
@@ -466,14 +471,14 @@ class TestResponseParser:
             self._parse(raw)
 
     def test_classification_spaces_and_underscores_normalised(self):
-        for variant in ("Viral Known", "viral_known", " VIRAL-KNOWN "):
-            raw = json.dumps({"vq_score": 90, "classification": variant})
-            assert self._parse(raw).classification == "viral-known"
+        for variant in ("Non Viral", "non_viral", " NON-VIRAL "):
+            raw = json.dumps({"vq_score": 10, "classification": variant})
+            assert self._parse(raw).classification == "non-viral"
 
     def test_classification_normalised_to_lowercase(self):
-        raw = json.dumps({"vq_score": 50, "classification": "Viral-Known", "analysis": "x"})
+        raw = json.dumps({"vq_score": 50, "classification": "Viral", "analysis": "x"})
         r = self._parse(raw)
-        assert r.classification == "viral-known"
+        assert r.classification == "viral"
 
     def test_invalid_json_is_a_parse_error(self):
         with pytest.raises(ResponseParseError):
@@ -504,9 +509,9 @@ class TestResponseParser:
     # --- lenient extraction (common with local models) ---
 
     def test_json_surrounded_by_prose_is_extracted(self):
-        raw = "Sure! Here is my assessment:\n" + good_response(64, "viral-unknown") + "\nHope it helps."
+        raw = "Sure! Here is my assessment:\n" + good_response(64, "viral") + "\nHope it helps."
         r = self._parse(raw)
-        assert r.vq_score == 64 and r.classification == "viral-unknown"
+        assert r.vq_score == 64 and r.classification == "viral"
 
     def test_think_block_is_ignored(self):
         raw = '<think>maybe {"vq_score": 1} hmm</think>\n' + good_response(88, "viral-known")
@@ -531,10 +536,10 @@ class TestResponseParser:
         assert self._parse(raw).novelty == "novel-species"
 
     def test_novelty_missing_or_unknown_is_empty_not_an_error(self):
-        assert self._parse(json.dumps({"vq_score": 70, "classification": "viral-unknown"})).novelty == ""
-        raw = json.dumps({"vq_score": 70, "classification": "viral-unknown", "novelty": "weird"})
+        assert self._parse(json.dumps({"vq_score": 70, "classification": "viral"})).novelty == ""
+        raw = json.dumps({"vq_score": 70, "classification": "viral", "novelty": "weird"})
         out = self._parse(raw)
-        assert out.novelty == "" and out.classification == "viral-unknown"
+        assert out.novelty == "" and out.classification == "viral"
 
     def test_error_output_marks_the_failure(self):
         r = ResponseParser.error_output("s1", "m", "low", "parse-error", "bad reply")
@@ -651,7 +656,7 @@ class TestSequenceScorer:
         seq = make_seq()
         outputs = scorer_high.score([seq])
         assert outputs[0].mode           == "high"
-        assert outputs[0].classification == "viral-known"
+        assert outputs[0].classification == "viral"
         assert outputs[0].vq_score       == 95
 
     def test_low_mode_output_fields(self, scorer_low):
@@ -742,9 +747,9 @@ class TestScorerInvalidReplies:
         return s
 
     def test_invalid_reply_retried_once_then_succeeds(self):
-        s = self._scorer(["not json", good_response(70, "viral-unknown")])
+        s = self._scorer(["not json", good_response(70, "viral")])
         out = s.score([make_seq()])[0]
-        assert out.classification == "viral-unknown" and out.error is None
+        assert out.classification == "viral" and out.error is None
         assert s._backend.call.call_count == 2
 
     def test_invalid_twice_becomes_parse_error_not_non_viral(self):
@@ -760,9 +765,9 @@ class TestScorerInvalidReplies:
         assert out.classification == "api-error" and "connection refused" in out.error
 
     def test_one_bad_sequence_does_not_stop_the_others(self):
-        s = self._scorer(["x", "y", good_response(91, "viral-known")])
+        s = self._scorer(["x", "y", good_response(91, "viral")])
         outs = s.score([make_seq("a"), make_seq("b")])
-        assert [o.classification for o in outs] == ["parse-error", "viral-known"]
+        assert [o.classification for o in outs] == ["parse-error", "viral"]
 
 
 class TestBackendRelease:

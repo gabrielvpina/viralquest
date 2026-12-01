@@ -652,4 +652,6 @@ def backfill_report(report: dict, outdir: str | Path, email: str | None = None,
             steps.insert(keys.index(after) + 1 if after else len(steps), step)
         if isinstance(wf.get("options"), dict):
             wf["options"]["synteny"] = True
+        step_sum = round(sum(s.get("seconds") or 0.0 for s in steps), 2)
+        wf["total_seconds"] = round(max(float(wf.get("total_seconds") or 0.0), step_sum), 2)
     return report["synteny"]

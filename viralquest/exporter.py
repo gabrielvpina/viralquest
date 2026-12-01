@@ -10,6 +10,7 @@ from loguru import logger
 from viralquest.biodata import (
     LLM_ERROR_CLASSES,
     NOVELTY_TIERS,
+    EveReport,
     InputFasta,
     NucSequence,
     SalmonQuantReport,
@@ -135,6 +136,7 @@ class ReportExporter:
         cap3:           dict | None              = None,
         blastn:         dict | None              = None,
         synteny_refs:   dict | None              = None,
+        eve_report:     EveReport | None         = None,
     ) -> dict:
         """
         Build the report dictionary, optionally write it to *output_path*,
@@ -186,7 +188,7 @@ class ReportExporter:
         report = {
             "meta":           self._build_meta(input_fasta, version),
             "pipeline_stats": self._build_pipeline_stats(
-                nuc_seqs, confirmed, confirmed_clusters, cap3, blastn, nr_run,
+                nuc_seqs, confirmed, confirmed_clusters, cap3, blastn, nr_run, eve_report,
             ),
             "sequences":      [self._seq_to_dict(s) for s in confirmed],
             "clusters":       [self._cluster_to_dict(c) for c in confirmed_clusters],
@@ -197,6 +199,9 @@ class ReportExporter:
 
         if synteny_refs is not None:
             report["synteny"] = self._build_synteny(confirmed, synteny_refs)
+
+        if eve_report is not None:
+            report["eve_report"] = _to_serializable(eve_report)
 
         if output_path is not None:
             self.write(report, output_path)
@@ -256,6 +261,7 @@ class ReportExporter:
             "blastn_taxonomy": self._blastn_taxonomy_to_dict(seq.blastn_taxonomy) if seq.blastn_taxonomy else None,
             "coverage":       _to_serializable(seq.coverage) if seq.coverage else None,
             "seq_quality":    _to_serializable(seq.seq_quality) if seq.seq_quality else None,
+            "eve_result":     _to_serializable(seq.eve_result) if seq.eve_result else None,
             # Heuristic score always runs, so the field is always present.
             "heuristic_output": _to_serializable(seq.heuristic_output) if seq.heuristic_output else None,
             "synteny":        _to_serializable(seq.synteny) if seq.synteny else None,
@@ -350,12 +356,13 @@ class ReportExporter:
 
     @staticmethod
     def _build_pipeline_stats(
-        all_seqs:  list,
-        confirmed: list,
-        clusters:  list,
-        cap3:      dict | None = None,
-        blastn:    dict | None = None,
-        nr_run:    bool = False,
+        all_seqs:   list,
+        confirmed:  list,
+        clusters:   list,
+        cap3:       dict | None = None,
+        blastn:     dict | None = None,
+        nr_run:     bool = False,
+        eve_report: EveReport | None = None,
     ) -> dict:
         """
         Aggregate counts from the full (pre-filter) sequence set so the HTML
@@ -389,6 +396,7 @@ class ReportExporter:
         heur = [s for s in confirmed if s.heuristic_output]
         heur_scores = [s.heuristic_output.vq_score for s in heur]
 
+        _VIRAL_CLS = ("viral", "viral-known", "viral-unknown")
         stats: dict = {
             "blast": {
                 "refseq_unique_seqs": refseq_seqs,
@@ -407,25 +415,24 @@ class ReportExporter:
                 "total_orfs":  total_orfs,
             },
             "llm": {
-                "present":       bool(scored),
-                "model":         scored[0].llm_output.model if scored else None,
-                "mode":          scored[0].llm_output.mode  if scored else None,
-                "scored":        len(scored),
-                "viral_known":   sum(1 for s in scored if s.llm_output.classification == "viral-known"),
-                "viral_unknown": sum(1 for s in scored if s.llm_output.classification == "viral-unknown"),
-                "api_error":     sum(1 for s in scored if s.llm_output.classification == "api-error"),
-                "parse_error":   sum(1 for s in scored if s.llm_output.classification == "parse-error"),
-                "avg_score":     round(sum(llm_scores) / len(llm_scores), 1) if llm_scores else None,
+                "present":     bool(scored),
+                "model":       scored[0].llm_output.model if scored else None,
+                "mode":        scored[0].llm_output.mode  if scored else None,
+                "scored":      len(scored),
+                "viral":       sum(1 for s in scored if s.llm_output.classification in _VIRAL_CLS),
+                "non_viral":   sum(1 for s in scored if s.llm_output.classification == "non-viral"),
+                "api_error":   sum(1 for s in scored if s.llm_output.classification == "api-error"),
+                "parse_error": sum(1 for s in scored if s.llm_output.classification == "parse-error"),
+                "avg_score":   round(sum(llm_scores) / len(llm_scores), 1) if llm_scores else None,
             },
             "heuristic": {
-                "present":       bool(heur),
-                "scored":        len(heur),
-                "viral_known":   sum(1 for s in heur if s.heuristic_output.classification == "viral-known"),
-                "viral_unknown": sum(1 for s in heur if s.heuristic_output.classification == "viral-unknown"),
-                "non_viral":     sum(1 for s in heur if s.heuristic_output.classification == "non-viral"),
-                "avg_score":     round(sum(heur_scores) / len(heur_scores), 1) if heur_scores else None,
-                "novelty":       {t: sum(1 for s in heur if s.heuristic_output.novelty == t)
-                                  for t in NOVELTY_TIERS},
+                "present":     bool(heur),
+                "scored":      len(heur),
+                "viral":       sum(1 for s in heur if s.heuristic_output.classification in _VIRAL_CLS),
+                "non_viral":   sum(1 for s in heur if s.heuristic_output.classification == "non-viral"),
+                "avg_score":   round(sum(heur_scores) / len(heur_scores), 1) if heur_scores else None,
+                "novelty":     {t: sum(1 for s in heur if s.heuristic_output.novelty == t)
+                                for t in NOVELTY_TIERS},
             },
             "clusters": len(clusters),
         }
@@ -438,6 +445,18 @@ class ReportExporter:
         # "query failed": failed sequences carry an empty blastn_hits list too.
         if blastn:
             stats["blastn"] = blastn
+
+        # EVE detection — only present when --host-genome was supplied.
+        if eve_report is not None:
+            stats["eve"] = {
+                "run":           True,
+                "host_genome":   eve_report.host_genome,
+                "queried":       eve_report.queried,
+                "eve":           eve_report.eve_count,
+                "eve_partial":   eve_report.partial_count,
+                "total_flagged": eve_report.eve_count + eve_report.partial_count,
+                "total_hits":    eve_report.total_hits,
+            }
 
         return stats
 

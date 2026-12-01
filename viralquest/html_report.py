@@ -62,6 +62,7 @@ def _enrich_report(report: dict) -> dict:
     report["heuristic_stats"] = _build_heuristic_stats(seqs, ps)
     report["salmon_stats"]    = _build_salmon_stats(report.get("salmon_quant"))
     report["seq_quality_stats"] = _build_seq_quality_stats(seqs)
+    report["eve_stats"]       = _build_eve_stats(seqs, ps, report.get("eve_report"))
     report["workflow"]        = ps.get("workflow")   # None for reports from older versions
     return report
 
@@ -117,10 +118,16 @@ def _build_hmm_stats(seqs: list[dict], ps: dict) -> dict:
     }
 
 
+_VIRAL_CLASSES = frozenset({"viral", "viral-known", "viral-unknown"})
+
+
 def _build_llm_stats(seqs: list[dict], ps: dict) -> dict:
     llm = ps.get("llm") or {}
     if llm and llm.get("present") is not None:
-        return llm
+        out = dict(llm)
+        if out.get("present") and "viral" not in out:
+            out["viral"] = (out.get("viral_known") or 0) + (out.get("viral_unknown") or 0)
+        return out
     scored = [s for s in seqs if s.get("llm_output")]
     if not scored:
         return {"present": False}
@@ -131,35 +138,37 @@ def _build_llm_stats(seqs: list[dict], ps: dict) -> dict:
     ]
     first = scored[0]["llm_output"]
     return {
-        "present":       True,
-        "model":         first.get("model"),
-        "mode":          first.get("mode"),
-        "scored":        len(scored),
-        "viral_known":   sum(1 for s in scored if s["llm_output"].get("classification") == "viral-known"),
-        "viral_unknown": sum(1 for s in scored if s["llm_output"].get("classification") == "viral-unknown"),
-        "api_error":     sum(1 for s in scored if s["llm_output"].get("classification") == "api-error"),
-        "parse_error":   sum(1 for s in scored if s["llm_output"].get("classification") == "parse-error"),
-        "avg_score":     round(sum(scores) / len(scores), 1) if scores else None,
+        "present":     True,
+        "model":       first.get("model"),
+        "mode":        first.get("mode"),
+        "scored":      len(scored),
+        "viral":       sum(1 for s in scored if s["llm_output"].get("classification") in _VIRAL_CLASSES),
+        "non_viral":   sum(1 for s in scored if s["llm_output"].get("classification") == "non-viral"),
+        "api_error":   sum(1 for s in scored if s["llm_output"].get("classification") == "api-error"),
+        "parse_error": sum(1 for s in scored if s["llm_output"].get("classification") == "parse-error"),
+        "avg_score":   round(sum(scores) / len(scores), 1) if scores else None,
     }
 
 
 def _build_heuristic_stats(seqs: list[dict], ps: dict) -> dict:
     heur = ps.get("heuristic") or {}
     if heur and heur.get("present") is not None:
-        return heur
+        out = dict(heur)
+        if out.get("present") and "viral" not in out:
+            out["viral"] = (out.get("viral_known") or 0) + (out.get("viral_unknown") or 0)
+        return out
     scored = [s for s in seqs if s.get("heuristic_output")]
     if not scored:
         return {"present": False}
     scores = [s["heuristic_output"]["vq_score"] for s in scored]
     return {
-        "present":       True,
-        "scored":        len(scored),
-        "viral_known":   sum(1 for s in scored if s["heuristic_output"].get("classification") == "viral-known"),
-        "viral_unknown": sum(1 for s in scored if s["heuristic_output"].get("classification") == "viral-unknown"),
-        "non_viral":     sum(1 for s in scored if s["heuristic_output"].get("classification") == "non-viral"),
-        "avg_score":     round(sum(scores) / len(scores), 1) if scores else None,
-        "novelty":       {t: n for t in NOVELTY_TIERS
-                          if (n := sum(1 for s in scored if s["heuristic_output"].get("novelty") == t))},
+        "present":   True,
+        "scored":    len(scored),
+        "viral":     sum(1 for s in scored if s["heuristic_output"].get("classification") in _VIRAL_CLASSES),
+        "non_viral": sum(1 for s in scored if s["heuristic_output"].get("classification") == "non-viral"),
+        "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
+        "novelty":   {t: n for t in NOVELTY_TIERS
+                      if (n := sum(1 for s in scored if s["heuristic_output"].get("novelty") == t))},
     }
 
 
@@ -225,6 +234,28 @@ def _build_seq_quality_stats(seqs: list[dict]) -> dict:
         "mean_repeat_score":   round(sum(scores) / len(scores), 4),
         "max_repeat_score":    round(max(scores), 4),
         "kmer_size":           analyzed[0].get("kmer_size"),
+    }
+
+
+def _build_eve_stats(seqs: list[dict], ps: dict, eve_report: dict | None) -> dict:
+    """Aggregate host-genome EVE detection stats for the Run card and EVEs tab."""
+    flagged = [s for s in seqs if (s.get("eve_result") or {}).get("hits")]
+    ev_ps = ps.get("eve") or {}
+    if not eve_report and not ev_ps and not flagged:
+        return {"present": False, "has_hits": False}
+    eve_n = sum(1 for s in flagged if s["eve_result"].get("status") == "EVE")
+    part_n = sum(1 for s in flagged if s["eve_result"].get("status") == "EVE-partial")
+    total_hits = sum(len(s["eve_result"].get("hits") or []) for s in flagged)
+    host_name = (eve_report or {}).get("host_genome") or ev_ps.get("host_genome")
+    return {
+        "present":       True,
+        "has_hits":      bool(flagged),
+        "host_genome":   host_name,
+        "queried":       (eve_report or {}).get("queried", ev_ps.get("queried", len(seqs))),
+        "eve":           eve_n,
+        "eve_partial":   part_n,
+        "total_flagged": len(flagged),
+        "total_hits":    total_hits,
     }
 
 
@@ -316,6 +347,7 @@ def _render_template(report: dict, d3_js: str) -> str:
         "{{VQ_SYNTENY}}":   (_COMPONENTS / "section_synteny.js").read_text(encoding="utf-8"),
         "{{VQ_TAXONOMY}}":  (_COMPONENTS / "section_taxonomy.js").read_text(encoding="utf-8"),
         "{{VQ_SALMON}}":    (_COMPONENTS / "section_salmon.js").read_text(encoding="utf-8"),
+        "{{VQ_EVE}}":       (_COMPONENTS / "eve_section.js").read_text(encoding="utf-8"),
     }
 
     html = template

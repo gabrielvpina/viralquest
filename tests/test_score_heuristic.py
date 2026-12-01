@@ -55,7 +55,7 @@ class TestNoveltyTiers:
         (85.0, 70, "variant"),
     ])
     def test_nucleotide_tiers(self, nt, cov, tier):
-        assert _novelty("viral-known", bn(nt, cov), None)[0] == tier
+        assert _novelty("viral", bn(nt, cov), None)[0] == tier
 
     @pytest.mark.parametrize("aa, tier", [
         (99.0, "variant"),            # aa alone never reaches "known"
@@ -67,30 +67,42 @@ class TestNoveltyTiers:
         (39.9, "highly-divergent"),
     ])
     def test_amino_acid_tiers(self, aa, tier):
-        assert _novelty("viral-unknown", None, bx(aa))[0] == tier
+        assert _novelty("viral", None, bx(aa))[0] == tier
 
     def test_known_needs_nucleotide_coverage(self):
         # 99% nt over 40% of the contig is not a species-level call.
-        assert _novelty("viral-unknown", bn(99.0, 40), bx(50.0))[0] == "divergent"
+        assert _novelty("viral", bn(99.0, 40), bx(50.0))[0] == "divergent"
 
     def test_high_aa_low_coverage_is_flagged_variant(self):
         # Long contigs of large DNA viruses: one protein covers little of the contig.
-        assert _novelty("viral-unknown", None, bx(96.0, coverage=12.0)) == ("variant", ["low-coverage"])
+        assert _novelty("viral", None, bx(96.0, coverage=12.0)) == ("variant", ["low-coverage"])
+
+    @pytest.mark.parametrize("aa, tier", [
+        (95.0, "variant"),
+        (80.0, "novel-species"),
+        (55.0, "divergent"),
+        (25.0, "highly-divergent"),
+    ])
+    def test_low_coverage_flag_applies_to_all_blastx_tiers(self, aa, tier):
+        assert _novelty("viral", None, bx(aa, coverage=45.0)) == (tier, ["low-coverage"])
+        assert _novelty("viral", None, bx(aa, coverage=70.0)) == (tier, [])
 
     def test_hmm_only(self):
-        assert _novelty("viral-unknown", None, None) == ("highly-divergent", ["hmm-only"])
+        assert _novelty("viral", None, None) == ("highly-divergent", ["hmm-only"])
 
     def test_nucleotide_only(self):
-        assert _novelty("viral-unknown", bn(78.0, 50), None) == ("novel-species", ["nt-only"])
-        assert _novelty("viral-unknown", bn(65.0, 50), None) == ("divergent", ["nt-only"])
-        tier, flags = _novelty("viral-unknown", bn(97.0, 30), None)
+        assert _novelty("viral", bn(78.0, 80), None) == ("novel-species", ["nt-only"])
+        assert _novelty("viral", bn(65.0, 80), None) == ("divergent", ["nt-only"])
+        assert _novelty("viral", bn(78.0, 50), None) == ("novel-species", ["nt-only", "low-coverage"])
+        assert _novelty("viral", bn(65.0, 50), None) == ("divergent", ["nt-only", "low-coverage"])
+        tier, flags = _novelty("viral", bn(97.0, 30), None)
         assert tier == "novel-species" and flags == ["nt-only", "low-coverage"]
 
     def test_non_viral_classification_wins(self):
         assert _novelty("non-viral", bn(99.0, 99), bx(99.0)) == ("non-viral", [])
 
     def test_tiers_and_flags_are_declared(self):
-        cases = [("viral-unknown", None, bx(a)) for a in (95, 80, 50, 20)] + [("viral-unknown", None, None)]
+        cases = [("viral", None, bx(a)) for a in (95, 80, 50, 20)] + [("viral", None, None)]
         for args in cases:
             tier, flags = _novelty(*args)
             assert tier in NOVELTY_TIERS
@@ -104,18 +116,17 @@ class TestNoveltyTiers:
 class TestScorerNovelty:
     def test_novelty_attached_to_output(self):
         out = HeuristicScorer().score([seq_with(blastx=bx(78.0))])[0]
-        assert out.classification == "viral-unknown"
+        assert out.classification == "viral"
         assert out.novelty == "novel-species" and out.novelty_flags == []
 
-    def test_known_classification_with_variant_novelty(self):
-        # >=90% aa is species-level for the classification (viral-known) but,
-        # without a close nucleotide hit, only a "variant" for novelty.
+    def test_viral_classification_with_variant_novelty(self):
+        # >=90% aa without a close nucleotide hit is classified "viral" with "variant" novelty.
         out = HeuristicScorer().score([seq_with(blastx=bx(97.0))])[0]
-        assert out.classification == "viral-known" and out.novelty == "variant"
+        assert out.classification == "viral" and out.novelty == "variant"
 
     def test_blastn_known(self):
         out = HeuristicScorer().score([seq_with(blastx=bx(98.0), blastn=bn(99.0))])[0]
-        assert out.classification == "viral-known" and out.novelty == "known"
+        assert out.classification == "viral" and out.novelty == "known"
 
     def test_non_viral_blastn_host_hit(self):
         host = bn(99.0, 95, title="Homo sapiens chromosome 3, complete sequence")

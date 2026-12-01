@@ -285,7 +285,7 @@ class LlmOutput:
     model:          str
     mode:           str        # "high" or "low"
     vq_score:       int        # 0–100
-    classification: str        # "viral-known" | "viral-unknown" | "non-viral"
+    classification: str        # "viral" | "non-viral"
     analysis:       str        # plain-text summary (max ~200 words)
     blastn_species: str        = field(default="")
     error:          str | None = field(default=None)
@@ -309,8 +309,9 @@ class ScoreComponents:
     blastx:  float | None       # None when no BLASTx hit is present
     hmm:     float | None       # None when no FILTER-database domain is present
     weights: dict[str, float]   # weights actually applied after renormalisation
-    penalty: float = 1.0        # multiplicative factor applied after the weighted
-                                # sum (1.0 = none; < 1.0 = false-positive damping)
+    penalty:     float = 1.0    # multiplicative factor applied after the weighted
+                                # sum (1.0 = none; < 1.0 = FP / single-ev / EVE damping)
+    eve_penalty: float = 1.0    # host-genome EVE component of penalty (1.0 = none)
 
 
 @dataclass(slots=True)
@@ -324,7 +325,7 @@ class HeuristicScore:
     """
     seq_id:         str
     vq_score:       int          # 0-100
-    classification: str          # "viral-known" | "viral-unknown" | "non-viral"
+    classification: str          # "viral" | "non-viral"
     blastn_species: str = ""
     analysis:       str = ""     # plain-text, template-generated breakdown
     components:     ScoreComponents | None = None
@@ -507,6 +508,62 @@ class SalmonQuantReport:
 
 
 # ---------------------------------------------------------------------------
+# Endogenous Viral Elements (EVE) detection against host genome
+# ---------------------------------------------------------------------------
+
+EVE_STATUSES = ("EVE", "EVE-partial")
+
+
+@dataclass(slots=True)
+class EveHit:
+    """One BLASTn alignment between a viral sequence and the host genome."""
+    qseqid:     str
+    sseqid:     str
+    stitle:     str
+    qlen:       int
+    slen:       int
+    pident:     float
+    aln_length: int
+    mismatches: int
+    gap_opens:  int
+    qstart:     int      # 1-based on viral sequence (qstart <= qend)
+    qend:       int
+    sstart:     int      # 1-based on host contig (normalised: sstart <= send)
+    send:       int
+    strand:     str      # "+" | "-"
+    qcovhsp:    float    # single-HSP query coverage (%)
+    evalue:     float
+    bit_score:  float
+
+
+@dataclass(slots=True)
+class EveResult:
+    """Host-genome EVE detection summary attached to one NucSequence."""
+    status:                str            # "EVE" | "EVE-partial"
+    merged_query_coverage: float          # non-overlapping % of viral seq aligned to host
+    best_identity:         float          # % identity of the top-scoring hit
+    best_evalue:           float          # e-value of the top-scoring hit
+    best_bit_score:        float          # bit score of the top-scoring hit
+    host_contig:           str            # sseqid of the top-scoring hit
+    hits:                  list[EveHit] = field(default_factory=list)
+
+    @property
+    def best_hit(self) -> EveHit | None:
+        return self.hits[0] if self.hits else None
+
+
+@dataclass(slots=True)
+class EveReport:
+    """Run-level summary of host-genome EVE detection."""
+    host_genome:   str                    # filename of the host genome FASTA
+    queried:       int                    # viral sequences searched
+    eve_count:     int                    # sequences flagged "EVE"
+    partial_count: int                    # sequences flagged "EVE-partial"
+    total_hits:    int                    # total qualifying host alignments
+    host_contigs:  list[dict] = field(default_factory=list)  # per-host-contig metadata
+
+
+# ---------------------------------------------------------------------------
 # Nucleotide sequence  (central object)
 # ---------------------------------------------------------------------------
 
@@ -641,6 +698,9 @@ class NucSequence:
 
     # Synteny with the best viral BLASTn reference (populated unless --no-synteny)
     synteny: SyntenyResult | None = field(default=None, init=False)
+
+    # Host-genome EVE detection (populated when --host-genome is given)
+    eve_result: "EveResult | None" = field(default=None, init=False)
 
     # computed
     length:    int   = field(init=False)

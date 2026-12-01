@@ -205,7 +205,22 @@ class PromptBuilder:
             if seq.salmon_reads is not None:
                 salmon_quant["num_reads"] = round(float(seq.salmon_reads), 1)
 
-        return {
+        # Host-genome EVE alignment evidence (when --host-genome was provided).
+        host_eve = None
+        if seq.eve_result is not None and seq.eve_result.hits:
+            eve = seq.eve_result
+            best = eve.best_hit
+            host_eve = {
+                "status":                eve.status,
+                "host_contig":           eve.host_contig,
+                "best_identity":         eve.best_identity,
+                "merged_query_coverage": eve.merged_query_coverage,
+                "e_value":               _round_evalue(eve.best_evalue),
+                "viral_region":          f"{best.qstart}-{best.qend}" if best else None,
+                "host_region":           f"{best.sstart}-{best.send} ({best.strand})" if best else None,
+            }
+
+        payload = {
             "sequence_id":      seq.id,
             "sequence_stats": {
                 "length_nt":   seq.length,
@@ -220,6 +235,9 @@ class PromptBuilder:
             **_orfs_payload(seq.orfs, high, seq.id),
             "viral_family_info":  family_info,
         }
+        if host_eve is not None:
+            payload["host_genome_eve"] = host_eve
+        return payload
 
 
 # ---------------------------------------------------------------------------
@@ -382,7 +400,10 @@ def _make_backend(model_type: str, model_name: str, api_key: str | None) -> _Llm
 # ResponseParser
 # ---------------------------------------------------------------------------
 
-_VALID_CLASSIFICATIONS = {"viral-known", "viral-unknown", "non-viral"}
+_VALID_CLASSIFICATIONS = {"viral", "non-viral"}
+# Accept legacy "viral-known" / "viral-unknown" replies from older/local models
+# and fold them into "viral" (distance to known viruses lives in `novelty`).
+_LEGACY_CLASS_MAP = {"viral-known": "viral", "viral-unknown": "viral"}
 
 # HTTP / gRPC status codes that indicate a transient server overload and are
 # worth retrying (429 = rate-limit, 5xx = server-side errors).
@@ -447,6 +468,7 @@ class ResponseParser:
             raise ResponseParseError(f"vq_score is not a number: {score!r}") from None
 
         classification = cls._normalise_class(data.get("classification"))
+        classification = _LEGACY_CLASS_MAP.get(classification, classification)
         if classification not in _VALID_CLASSIFICATIONS:
             raise ResponseParseError(
                 f"unknown classification {data.get('classification')!r}")

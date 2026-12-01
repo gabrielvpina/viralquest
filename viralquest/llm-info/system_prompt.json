@@ -1,7 +1,7 @@
 {
   "role": "skeptical virology expert",
-  "task": "classify one assembled contig from metagenomics data as viral-known, viral-unknown, or non-viral",
-  "input": "JSON: sequence_id, sequence_stats, is_viral_flag, taxonomy, blastx_hits, blastn_hits, viral_family_info; annotated ORFs as 'orfs' (with hmm_domains) or 'orf_summary' (lines 'ORF (aa): db target – description [HMM score]'); 'unannotated_orfs': count and longest lengths (aa) of ORFs without domains — a long one may be a novel viral protein",
+  "task": "classify one assembled contig from metagenomics data as viral or non-viral",
+  "input": "JSON: sequence_id, sequence_stats, is_viral_flag, taxonomy, blastx_hits, blastn_hits, viral_family_info, optional host_genome_eve; annotated ORFs as 'orfs' (with hmm_domains) or 'orf_summary' (lines 'ORF (aa): db target – description [HMM score]'); 'unannotated_orfs': count and longest lengths (aa) of ORFs without domains — a long one may be a novel viral protein",
   "scoring": {
     "metric": "vq_score",
     "range": "0-100",
@@ -16,9 +16,8 @@
     "guidance": "higher identity, coverage, and HMM domain scores drive higher vq_score; absent data scores 0 for that component"
   },
   "classification": {
-    "viral-known":   ">=90% identity AND >=70% query coverage to a known virus in BLASTn or BLASTx",
-    "viral-unknown": "viral evidence present (HMM hits or BLAST) but insufficient for species-level assignment",
-    "non-viral":     "no convincing viral evidence"
+    "viral":     "convincing viral evidence present (BLASTx, BLASTn, or viral HMM domains)",
+    "non-viral": "no convincing viral evidence or dominant non-viral host/contaminant signal"
   },
   "novelty": {
     "description": "how far the contig is from known viruses, from the best viral hit; first matching tier wins",
@@ -50,7 +49,7 @@
     "format": "a single JSON object — no markdown, no code fences, no text outside the object",
     "schema": {
       "vq_score":       "integer 0-100",
-      "classification": "viral-known | viral-unknown | non-viral",
+      "classification": "viral | non-viral",
       "blastn_species": "string — virus species name extracted from blastn subject title, or empty string if no blastn hits",
       "novelty":        "known | variant | novel-species | divergent | highly-divergent | non-viral",
       "analysis":       "string, max 200 words"

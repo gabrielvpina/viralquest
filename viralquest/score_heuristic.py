@@ -53,6 +53,7 @@ from loguru import logger
 from viralquest.biodata import (
     BlastnResult,
     BlastxResult,
+    EveResult,
     HeuristicScore,
     NucSequence,
     ScoreComponents,
@@ -135,6 +136,20 @@ NOVELTY_COV          = 70.0
 FP_ID, FP_COV       = 90.0, 80.0
 NON_VIRAL_PENALTY   = 0.2
 
+# Host-genome EVE penalty (--host-genome). Continuous multiplicative damping
+# applied whenever a sequence aligns to the host genome:
+#   - Strong alignments (high identity and high merged coverage) receive a
+#     severe penalty (EVE_PENALTY_SEVERE = 0.15, an 85% score reduction).
+#   - Weaker alignments (lower identity / coverage) relax smoothly toward
+#     EVE_PENALTY_MILD = 0.70 (still a 30% penalty — the penalty never
+#     vanishes while a qualifying host alignment is present).
+EVE_ID_LO,  EVE_ID_HI  = 70.0, 98.0
+EVE_COV_LO, EVE_COV_HI = 10.0, 85.0
+EVE_ID_FRAC:        float = 0.5
+EVE_COV_FRAC:       float = 0.5
+EVE_PENALTY_SEVERE: float = 0.15
+EVE_PENALTY_MILD:   float = 0.70
+
 # Subject-title viral-term matcher. Searches anywhere in the title (not only
 # inside NCBI brackets) so non-standard BLASTn databases are still classified.
 _VIRAL_RE = re.compile(
@@ -150,7 +165,7 @@ _SPECIES_CUT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_VALID_CLASSIFICATIONS = {"viral-known", "viral-unknown", "non-viral"}
+_VALID_CLASSIFICATIONS = {"viral", "non-viral"}
 
 
 # ===========================================================================
@@ -242,6 +257,26 @@ def _hmm_component(seq: NucSequence) -> float | None:
     return HMM_QUAL_W * qual + HMM_QUANT_W * quant
 
 
+def _eve_penalty(eve: EveResult | None) -> float:
+    """
+    Multiplicative score penalty for a host-genome EVE alignment.
+
+    Returns 1.0 when no host alignment is present. Otherwise computes a
+    continuous damping factor in [EVE_PENALTY_SEVERE, EVE_PENALTY_MILD]:
+      * strong host alignments (high identity & high merged query coverage)
+        get a severe penalty (down to EVE_PENALTY_SEVERE = 0.15);
+      * weaker alignments relax monotonically toward EVE_PENALTY_MILD = 0.70,
+        so a penalty always remains in place.
+    """
+    if eve is None or not eve.hits:
+        return 1.0
+    id_s  = _ramp(eve.best_identity, EVE_ID_LO, EVE_ID_HI) / 100.0
+    cov_s = _ramp(eve.merged_query_coverage, EVE_COV_LO, EVE_COV_HI) / 100.0
+    strength = EVE_ID_FRAC * id_s + EVE_COV_FRAC * cov_s
+    factor = EVE_PENALTY_MILD - strength * (EVE_PENALTY_MILD - EVE_PENALTY_SEVERE)
+    return round(max(EVE_PENALTY_SEVERE, min(EVE_PENALTY_MILD, factor)), 4)
+
+
 # ===========================================================================
 # Analysis text
 # ===========================================================================
@@ -255,6 +290,7 @@ def _build_analysis(
     fp_hit: BlastnResult | None,
     viral_bn: BlastnResult | None,
     bx: BlastxResult | None,
+    eve_penalty: float = 1.0,
 ) -> str:
     def _lowcov_note(qcov: float) -> str:
         return (f" — low-coverage penalty x{LOWCOV_PENALTY:g}"
@@ -294,6 +330,13 @@ def _build_analysis(
             f"non-viral at {fp_hit.pident:.1f}% identity / {fp_hit.qcovhsp:.0f}% coverage "
             f"('{fp_hit.stitle[:80]}') — possible false positive."
         )
+    if eve_penalty < 1.0 and seq.eve_result is not None:
+        eve = seq.eve_result
+        parts.append(
+            f"Host-genome EVE penalty x{eve_penalty:g} applied ({eve.status}): "
+            f"aligned to host contig '{eve.host_contig}' at {eve.best_identity:.1f}% identity / "
+            f"{eve.merged_query_coverage:.1f}% merged coverage."
+        )
     if applied:
         w = ", ".join(f"{k} {applied[k]*100:.0f}%" for k in applied)
         parts.append(f"Weights applied: {w}.")
@@ -319,22 +362,23 @@ def _novelty(
         return "known", []
     if nt is not None and nt >= NOVELTY_VARIANT_NT and nt_cov >= NOVELTY_COV:
         return "variant", []
-    if aa is not None and aa >= NOVELTY_SPECIES_AA:
-        return "variant", ([] if aa_cov >= NOVELTY_COV else ["low-coverage"])
 
     if aa is None and nt is None:
         return "highly-divergent", ["hmm-only"]
     if aa is None:                                   # viral BLASTn only
         flags = ["nt-only"]
-        if nt >= NOVELTY_VARIANT_NT:                 # close nt hit, short footprint
+        if nt_cov < NOVELTY_COV:
             flags.append("low-coverage")
         return ("novel-species" if nt >= NOVELTY_GENUS_AA else "divergent"), flags
 
+    aa_flags = [] if aa_cov >= NOVELTY_COV else ["low-coverage"]
+    if aa >= NOVELTY_SPECIES_AA:
+        return "variant", aa_flags
     if aa >= NOVELTY_GENUS_AA:
-        return "novel-species", []
+        return "novel-species", aa_flags
     if aa >= NOVELTY_DIVERGENT_AA:
-        return "divergent", []
-    return "highly-divergent", []
+        return "divergent", aa_flags
+    return "highly-divergent", aa_flags
 
 
 def _classify(
@@ -343,20 +387,20 @@ def _classify(
     bx: BlastxResult | None,
     fp_penalty: float,
 ) -> str:
+    """Binary viral call: 'viral' when viral evidence holds, else 'non-viral'.
+
+    Distance to known viruses is expressed orthogonally by ``novelty``
+    (known / variant / novel-species / divergent / highly-divergent).
+    """
     # A triggered false-positive penalty overrides everything. Only the
-    # false-positive penalty reaches here — the low-coverage and single-evidence
-    # penalties lower the numeric score but never change the classification.
+    # false-positive penalty reaches here — the low-coverage, single-evidence
+    # and EVE penalties lower the numeric score but never change the class.
     if fp_penalty < 1.0:
         return "non-viral"
     # No viral evidence of any kind.
     if not present:
         return "non-viral"
-    # Species-level evidence in either BLAST channel → known.
-    if viral_bn is not None and viral_bn.pident >= KNOWN_ID and viral_bn.qcovhsp >= KNOWN_COV:
-        return "viral-known"
-    if bx is not None and bx.pct_identity >= KNOWN_ID and bx.query_coverage >= KNOWN_COV:
-        return "viral-known"
-    return "viral-unknown"
+    return "viral"
 
 
 # ===========================================================================
@@ -423,15 +467,18 @@ class HeuristicScorer:
         )
         # single-evidence: score rests on a single component (no corroboration).
         single_penalty = SINGLE_EVIDENCE_PENALTY if len(present) == 1 else 1.0
+        # host-genome EVE alignment: continuous damping based on identity + coverage.
+        eve_penalty = _eve_penalty(seq.eve_result)
         # components.penalty stores the combined post-sum dampers (1.0 = none).
-        penalty = fp_penalty * single_penalty
+        penalty = round(fp_penalty * single_penalty * eve_penalty, 4)
 
         vq_score = int(max(0, min(100, round(raw_score * penalty))))
         classification = _classify(present, viral_bn, bx, fp_penalty)
         novelty, novelty_flags = _novelty(classification, viral_bn, bx)
         blastn_species = _extract_species(viral_bn.stitle) if viral_bn else ""
         analysis = _build_analysis(
-            seq, present, applied, fp_penalty, single_penalty, fp_hit, viral_bn, bx
+            seq, present, applied, fp_penalty, single_penalty, fp_hit, viral_bn, bx,
+            eve_penalty=eve_penalty,
         )
         analysis += (f" Novelty: {novelty}"
                      + (f" ({', '.join(novelty_flags)})" if novelty_flags else "") + ".")
@@ -448,6 +495,7 @@ class HeuristicScorer:
                 hmm=round(present["hmm"], 2) if "hmm" in present else None,
                 weights={k: round(v, 4) for k, v in applied.items()},
                 penalty=penalty,
+                eve_penalty=eve_penalty,
             ),
             novelty=novelty,
             novelty_flags=novelty_flags,

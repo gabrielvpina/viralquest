@@ -49,27 +49,96 @@ def _detect_steps(s: SampleReport) -> dict[str, bool]:
 
 
 def _summarize_workflow(s: SampleReport) -> dict | None:
-    """Pipeline workflow record (steps, times, options) — ``None`` for runs older than v3.0.2."""
+    """Pipeline workflow record (steps, times, options) — ``None`` for runs older than v3.0.2.
+
+    Also reconciles steps added post-hoc by ``--reload`` (synteny backfill,
+    ``--host-genome`` EVE scan) when older reloaded JSONs carry the top-level
+    results without an updated entry in ``workflow.steps``.
+    """
     wf = s.pipeline_stats.get("workflow")
     if not isinstance(wf, dict) or not wf.get("steps"):
         return None
+
+    options = dict(wf.get("options") or {})
+    steps = [
+        {
+            "key":     st.get("key"),
+            "label":   st.get("label") or st.get("key"),
+            "status":  st.get("status") or "done",
+            "seconds": st.get("seconds"),
+            "details": dict(st.get("details") or {}),
+            "message": st.get("message"),
+        }
+        for st in wf["steps"] if st.get("key")
+    ]
+
+    # Reconcile synteny added via --reload if missing or still marked skipped.
+    if s.report.get("synteny") is not None:
+        syn_idx = next((i for i, st in enumerate(steps) if st["key"] == "synteny"), None)
+        if syn_idx is None or steps[syn_idx]["status"] == "skipped":
+            syn_step = {
+                "key":     "synteny",
+                "label":   "Synteny  —  NCBI reference ORFs · DIAMOND blastp",
+                "status":  "done",
+                "seconds": None,
+                "details": {"References": len((s.report.get("synteny") or {}).get("references") or {})},
+                "message": "added via --reload",
+            }
+            if syn_idx is not None:
+                steps[syn_idx] = syn_step
+            else:
+                after = next((i for i, st in enumerate(steps) if st["key"] in ("pfam", "blastn")), None)
+                steps.insert(after + 1 if after is not None else len(steps), syn_step)
+        options["synteny"] = True
+
+    # Reconcile EVE scan added via --reload --host-genome if missing or still skipped.
+    ev = s.report.get("eve_report") or (s.pipeline_stats.get("eve") or {})
+    has_eve_run = bool(
+        (isinstance(ev, dict) and (ev.get("run") or ev.get("host_genome")))
+        or any(q.get("eve_result") for q in s.sequences)
+    )
+    if has_eve_run:
+        host_name = (ev.get("host_genome") if isinstance(ev, dict) else None) or options.get("host_genome")
+        if host_name:
+            options["host_genome"] = host_name
+        eve_idx = next((i for i, st in enumerate(steps) if st["key"] == "eves"), None)
+        if eve_idx is None or steps[eve_idx]["status"] == "skipped":
+            eve_step = {
+                "key":     "eves",
+                "label":   f"EVE detection  —  {host_name}" if host_name else "EVE detection",
+                "status":  "done",
+                "seconds": None,
+                "details": {
+                    k: v for k, v in (
+                        ("Host genome", host_name),
+                        ("Queried",     ev.get("queried") if isinstance(ev, dict) else None),
+                        ("EVE",         ev.get("eve_count", ev.get("eve")) if isinstance(ev, dict) else None),
+                        ("EVE-partial", ev.get("partial_count", ev.get("eve_partial")) if isinstance(ev, dict) else None),
+                        ("Host hits",   ev.get("total_hits") if isinstance(ev, dict) else None),
+                    ) if v is not None
+                },
+                "message": "added via --reload --host-genome",
+            }
+            if eve_idx is not None:
+                steps[eve_idx] = eve_step
+            else:
+                before = next((i for i, st in enumerate(steps) if st["key"] in ("heuristic", "llm", "export")), len(steps))
+                steps.insert(before, eve_step)
+
+    raw_total = wf.get("total_seconds")
+    step_sum = round(sum(st["seconds"] for st in steps if st.get("seconds")), 2)
+    total_seconds = (
+        round(max(float(raw_total), step_sum), 2) if raw_total is not None
+        else (step_sum if step_sum > 0 else None)
+    )
+
     return {
         "started_at":    wf.get("started_at"),
         "finished_at":   wf.get("finished_at"),
-        "total_seconds": wf.get("total_seconds"),
-        "options":       wf.get("options") or {},
+        "total_seconds": total_seconds,
+        "options":       options,
         "version":       (s.report.get("meta") or {}).get("viralquest_version"),
-        "steps": [
-            {
-                "key":     st.get("key"),
-                "label":   st.get("label") or st.get("key"),
-                "status":  st.get("status") or "done",
-                "seconds": st.get("seconds"),
-                "details": st.get("details") or {},
-                "message": st.get("message"),
-            }
-            for st in wf["steps"] if st.get("key")
-        ],
+        "steps":         steps,
     }
 
 
@@ -182,6 +251,24 @@ def _summarize_sample(s: SampleReport) -> dict:
         and seq["llm_output"].get("classification") not in LLM_ERROR_CLASSES
     ]
 
+    ev = s.report.get("eve_report") or (ps.get("eve") or {})
+    has_eve_run = bool(
+        (isinstance(ev, dict) and (ev.get("run") or ev.get("host_genome")))
+        or any(seq.get("eve_result") for seq in seqs)
+    )
+    extra_steps = {
+        "synteny":     s.report.get("synteny") is not None,
+        "seq_quality": any(seq.get("seq_quality") for seq in seqs),
+        "eves":        has_eve_run,
+        "heuristic":   bool((ps.get("heuristic") or {}).get("present") or any(seq.get("heuristic_output") for seq in seqs)),
+        "host_genome": (ev.get("host_genome") if isinstance(ev, dict) else None) if has_eve_run else None,
+        "reloaded":    bool(
+            (s.report.get("meta") or {}).get("orfs_recalled_with")
+            or s.report.get("synteny") is not None
+            or has_eve_run
+        ),
+    }
+
     return {
         "sample":       s.sample,
         "n_input":      blast.get("total_input"),
@@ -193,6 +280,7 @@ def _summarize_sample(s: SampleReport) -> dict:
         "llm_scores":   llm_scores,
         "n_clusters":   0,   # filled in stage 2 (cross-sample clusters per sample)
         "steps":        _detect_steps(s),
+        "extra_steps":  extra_steps,
         "workflow":     _summarize_workflow(s),
         "salmon":       _summarize_salmon(s),
     }
@@ -226,6 +314,17 @@ def build_report_data(
         for summary in summaries:
             summary["n_clusters"] = per_sample.get(summary["sample"], 0)
 
+    # Collect EVE host-genome metadata across samples (when any sample ran --host-genome).
+    eve_genomes: list[str] = []
+    eve_flagged = 0
+    for s in samples:
+        ev = s.report.get("eve_report") or (s.pipeline_stats.get("eve") if s.pipeline_stats else None)
+        if ev and ev.get("host_genome") and ev["host_genome"] not in eve_genomes:
+            eve_genomes.append(ev["host_genome"])
+    for q in sequences:
+        if (q.get("eve_result") or {}).get("hits"):
+            eve_flagged += 1
+
     return {
         "meta": {
             "dataset":            dataset,
@@ -240,4 +339,6 @@ def build_report_data(
         "has_clusters": bool(clusters),
         # Cross-sample synteny (report_synteny.py); sequences carry `general_synteny`.
         "general_synteny": general_synteny,
+        "has_eve":      eve_flagged > 0,
+        "eve_genomes":  eve_genomes,
     }
