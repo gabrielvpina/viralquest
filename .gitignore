@@ -24,6 +24,7 @@ example.json
 preview.html
 ui-tests/
 commit-hist.md
+teste-multisample/
 
 # Quarto docs site (rendered output)
 docs-md/_site/

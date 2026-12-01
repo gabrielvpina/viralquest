@@ -103,7 +103,7 @@ function vqInitOverview(report) {
                 `${fmt(coreFamilies.length)} found in every sample`)}
       </div>
 
-      ${group('Run', 'pipeline steps, status and options per sample', _workflowCardHtml(samples))}
+      ${group('Pipeline & QC', 'pipeline steps, status and options per sample', _workflowCardHtml(samples))}
 
       ${group('Detection & composition', 'from input contigs to putative novel viruses, and what they are', `
         ${_funnelCardHtml(NOV)}

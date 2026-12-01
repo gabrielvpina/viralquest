@@ -3415,7 +3415,21 @@ body {
 .vq-wf-card > .vq-wf-flow   { padding: 6px 16px 4px; }
 .vq-wf-card > .vq-wf-timebar { padding: 4px 16px 8px; margin: 0; }
 .vq-wf-card > .vq-wf-detail { margin: 8px 16px 16px; }
-.vq-wf-card > .ov-wf-matrix-wrap { padding: 4px 16px 8px; }
+.vq-wf-card > .ov-wf-matrix-wrap { padding: 8px 16px 10px; }
+
+/* Preserve generous inner breathing room for multi-sample specialized Bento cards */
+.vq-chart-card.clu-filters { padding: 12px 18px; }
+.vq-chart-card.clu-detail > .clu-stats { padding: 12px 16px 6px; }
+.vq-chart-card.clu-detail > .clu-block { padding: 6px 16px 14px; }
+.vq-chart-card.qt-target { padding: 14px 18px; }
+.vq-chart-card > .qt-focus__grid { padding: 14px 16px 16px; }
+.vq-chart-card > .qt-hm-controls {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--vq-border);
+  background: var(--vq-surface-2);
+}
+.vq-chart-card > .ov-salmon { padding: 14px 16px 6px; }
+.vq-chart-card > .ov-legend { padding: 6px 16px 14px; }
 
 .vq-stat-chip {
   border-radius: var(--vq-radius-lg);
