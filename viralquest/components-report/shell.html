@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{TITLE}}</title>
   <link rel="icon" href="{{VQ_FAVICON}}" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>{{VQ_STYLES}}</style>
 </head>
 <body>
@@ -39,6 +42,8 @@
               id="tab-viewer" aria-controls="section-viewer" aria-selected="false" tabindex="-1">Sequence Viewer</button>
       <button class="vq-nav__tab" data-section="quant" role="tab"
               id="tab-quant" aria-controls="section-quant" aria-selected="false" tabindex="-1">RNA Quantification</button>
+      <button class="vq-nav__tab" data-section="eve" role="tab"
+              id="tab-eve" aria-controls="section-eve" aria-selected="false" tabindex="-1">EVEs</button>
     </div>
 
     <div class="vq-nav__meta">
@@ -57,6 +62,7 @@
     <section class="vq-section"        id="section-synteny"  role="tabpanel" aria-labelledby="tab-synteny"  hidden></section>
     <section class="vq-section"        id="section-viewer"   role="tabpanel" aria-labelledby="tab-viewer"   hidden></section>
     <section class="vq-section"        id="section-quant"    role="tabpanel" aria-labelledby="tab-quant"    hidden></section>
+    <section class="vq-section"        id="section-eve"      role="tabpanel" aria-labelledby="tab-eve"      hidden></section>
   </main>
 
   <!-- ── Shared tooltip ─────────────────────────────────────── -->
@@ -88,6 +94,7 @@
   <script>{{VQ_VIRUSES_REPORT}}</script>
   <script>{{VQ_QUANT}}</script>
   <script>{{VQ_SYNTENY}}</script>
+  <script>{{VQ_EVE}}</script>
 
   <!-- ── Shell controller ───────────────────────────────────── -->
   <script>
@@ -170,6 +177,7 @@
       vqInitSynteny(VQ_REPORT, 'section-synteny', {
         data: VQ_REPORT.general_synteny, synKey: 'general_synteny', idKey: 'gid', general: true });
     }
+    vqInitEve(VQ_REPORT);
 
   })();
   </script>

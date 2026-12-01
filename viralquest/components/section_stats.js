@@ -38,6 +38,7 @@ function _initRunTab(report) {
   const heur    = report.heuristic_stats  || {};
   const salmon  = report.salmon_stats     || {};
   const seqQual = report.seq_quality_stats || {};
+  const eveSt   = report.eve_stats        || {};
   const seqs    = report.sequences        || [];
   const wf      = report.workflow || (report.pipeline_stats || {}).workflow || null;
   const hasWf   = !!(wf && (wf.steps || []).length);
@@ -86,9 +87,8 @@ function _initRunTab(report) {
       </div>
       <div class="vq-chart-card__body" style="padding-top:8px;justify-content:flex-start;gap:0">
         <div id="stats-heur-gauge" style="width:100%;margin-bottom:10px"></div>
-        ${_miniRow('Scored',        _fmtNum(heur.scored))}
-        ${_miniRow('Viral known',   _fmtNum(heur.viral_known),   _HEUR_COLORS.known)}
-        ${_miniRow('Viral unknown', _fmtNum(heur.viral_unknown), _HEUR_COLORS.unknown)}
+        ${_miniRow('Scored',    _fmtNum(heur.scored))}
+        ${_miniRow('Viral',     _fmtNum(heur.viral ?? ((heur.viral_known || 0) + (heur.viral_unknown || 0))), _HEUR_COLORS.known)}
         ${heur.non_viral ? _miniRow('Non-viral', _fmtNum(heur.non_viral), _HEUR_COLORS.nonviral) : ''}
       </div>
     </div>` : ''}
@@ -102,9 +102,9 @@ function _initRunTab(report) {
         <div class="vq-chart-card__big">${llm.avg_score != null ? Number(llm.avg_score).toFixed(1) : '—'}</div>
       </div>
       <div class="vq-chart-card__body" style="padding-top:8px;justify-content:flex-start">
-        ${_miniRow('Sent to LLM',   _fmtNum(llm.scored))}
-        ${_miniRow('Viral known',   _fmtNum(llm.viral_known))}
-        ${_miniRow('Viral unknown', _fmtNum(llm.viral_unknown))}
+        ${_miniRow('Sent to LLM', _fmtNum(llm.scored))}
+        ${_miniRow('Viral',       _fmtNum(llm.viral ?? ((llm.viral_known || 0) + (llm.viral_unknown || 0))))}
+        ${llm.non_viral   ? _miniRow('Non-viral',         _fmtNum(llm.non_viral))   : ''}
         ${llm.api_error   ? _miniRow('API errors',        _fmtNum(llm.api_error))   : ''}
         ${llm.parse_error ? _miniRow('Invalid responses', _fmtNum(llm.parse_error)) : ''}
       </div>
@@ -160,13 +160,29 @@ function _initRunTab(report) {
         <div id="stats-salmon-svg" style="width:100%"></div>
         <div id="stats-salmon-rows" style="width:100%;padding:0 4px 4px"></div>
       </div>
+    </div>` : ''}
+    ${eveSt.present ? `
+    <div class="vq-chart-card" id="stats-eve-card">
+      <div class="vq-chart-card__head">
+        <div>
+          <div class="vq-chart-card__title">Host Genome EVE Scan</div>
+          <div class="vq-chart-card__sub">${esc(eveSt.host_genome || 'host genome')}</div>
+        </div>
+        <div class="vq-chart-card__big" style="color:var(--vq-eve)">${_fmtNum(eveSt.total_flagged)}</div>
+      </div>
+      <div class="vq-chart-card__body" style="padding-top:8px;justify-content:flex-start">
+        ${_miniRow('Sequences screened', _fmtNum(eveSt.queried))}
+        ${_miniRow('Full EVE',           _fmtNum(eveSt.eve))}
+        ${_miniRow('EVE-partial',        _fmtNum(eveSt.eve_partial))}
+        ${_miniRow('Qualifying HSPs',    _fmtNum(eveSt.total_hits))}
+      </div>
     </div>` : ''}`;
 
   el.innerHTML = `
     ${hasWf ? '' : `
     <div class="vq-section-header">
       <div>
-        <div class="vq-section-title">Run</div>
+        <div class="vq-section-title">Pipeline &amp; QC</div>
         <div class="vq-section-sub">
           ${esc(meta.input_file?.name || 'Sample report')}
           &nbsp;·&nbsp; run ${esc(meta.timestamp ? new Date(meta.timestamp).toLocaleString() : '—')}
@@ -193,7 +209,7 @@ function _initRunTab(report) {
       ${_group('Detection & scoring', 'how sequences were filtered, confirmed and scored',
                detection + scoring, 2 + !!heur.present + !!llm.present)}
       ${_group('Data & assembly', 'input processing and read-level quality',
-               dataQc, !!seqQual.present + !!sum.cap3_used + !!salmon.present)}
+               dataQc, !!seqQual.present + !!sum.cap3_used + !!salmon.present + !!eveSt.present)}
     </div>`;
 
   if (hasWf) _renderWorkflow(wf);
@@ -212,6 +228,7 @@ function _initRunTab(report) {
 // ────────────────────────────────────────────────────────────────────────
 
 function _miniRow(label, value, dot) {
+  const raw = String(value == null ? '' : value).replace(/<[^>]+>/g, '');
   return `
     <div style="display:flex;justify-content:space-between;align-items:baseline;
                 padding:6px 0;border-bottom:1px dashed var(--vq-border);font-size:12px;
@@ -220,7 +237,8 @@ function _miniRow(label, value, dot) {
         ? `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:${dot}"></span>`
         : ''}${VQ.esc(label)}</span>
       <span style="color:var(--vq-text);font-weight:600;font-variant-numeric:tabular-nums;
-                   white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${value}</span>
+                   min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+            title="${VQ.esc(raw)}">${value}</span>
     </div>`;
 }
 
@@ -233,7 +251,7 @@ const _WF_SHORT = {
   parse: 'Parse FASTA', orfs: 'ORFs', refseq: 'RefSeq', hmm: 'HMM filter',
   nr: 'Diamond NR', blastn: 'BLASTn', pfam: 'Pfam', synteny: 'Synteny', taxonomy: 'Taxonomy',
   clusters: 'Clusters', salmon: 'Salmon', seq_quality: 'Seq quality',
-  coverage: 'Coverage', heuristic: 'Heuristic', llm: 'LLM', export: 'Export',
+  coverage: 'Coverage', eves: 'EVE scan', heuristic: 'Heuristic', llm: 'LLM', export: 'Export',
 };
 const _WF_STATUS = {
   done:    { label: 'Completed', color: 'var(--vq-success)', glyph: '✓' },
@@ -307,6 +325,7 @@ function _workflowCardHtml(wf, version) {
         ${opt('BLASTn', o.blastn || 'off', !!o.blastn)}
         ${opt('Reads', reads, !!(o.reads || []).length)}
         ${o.transcriptome ? opt('Transcriptome', o.transcriptome) : ''}
+        ${opt('Host genome', o.host_genome || 'off', !!o.host_genome)}
         ${opt('LLM', o.llm || 'off', !!o.llm)}
         ${o.force ? opt('Force', 'on') : ''}
       </div>
@@ -820,10 +839,10 @@ function _renderHeuristicGauge(heur) {
     .attr('width', W).attr('height', BAR_H).attr('rx', BAR_H / 2).attr('fill', 'var(--vq-bg)');
 
   // ── Row 1: classification of the scored sequences (stacked) ──
+  const viralN = heur.viral ?? ((heur.viral_known || 0) + (heur.viral_unknown || 0));
   const segments = [
-    { label: 'Viral known',   n: heur.viral_known   || 0, color: _HEUR_COLORS.known    },
-    { label: 'Viral unknown', n: heur.viral_unknown || 0, color: _HEUR_COLORS.unknown  },
-    { label: 'Non-viral',     n: heur.non_viral     || 0, color: _HEUR_COLORS.nonviral },
+    { label: 'Viral',     n: viralN,               color: _HEUR_COLORS.known    },
+    { label: 'Non-viral', n: heur.non_viral || 0,  color: _HEUR_COLORS.nonviral },
   ].filter(x => x.n > 0);
   caption(ROW1_Y, 'classification', `${_fmtNum(heur.scored)} scored`);
   track(ROW1_Y);

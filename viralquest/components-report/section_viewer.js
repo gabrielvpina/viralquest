@@ -21,9 +21,9 @@ const _VW = {
   selected:  new Set(),
   domainMap: {},
   colourIdx: 0,
-  // Multi-select filter state (checkbox dropdowns): taxonomy, plus the
-  // classification and novelty tier of the primary score.
-  tax: { family: new Set(), phylum: new Set(), genus: new Set(), cls: new Set(), nov: new Set() },
+  // Multi-select filter state (checkbox dropdowns): taxonomy, classification,
+  // novelty tier of the primary score, and host-genome EVE flag.
+  tax: { family: new Set(), phylum: new Set(), genus: new Set(), cls: new Set(), nov: new Set(), eve: new Set() },
   // Low-complexity highlighting (genome-map bands + FASTA highlight) is per
   // sequence and on by default, so this holds only the ids the user switched
   // OFF. Deliberately NOT reset by vqInitViewer so the choices survive a
@@ -306,7 +306,7 @@ function vqInitViewer(sequences, mountId, clusters) {
 
   _VW.sequences = sequences;
   _VW.filtered  = [...sequences];
-  _VW.tax = { family: new Set(), phylum: new Set(), genus: new Set(), cls: new Set(), nov: new Set() };
+  _VW.tax = { family: new Set(), phylum: new Set(), genus: new Set(), cls: new Set(), nov: new Set(), eve: new Set() };
   _VW.repIds  = _clusterReps(clusters);
   _VW.cluMode = '';
   const nClustered = sequences.filter(s => s.cluster_id).length;
@@ -319,6 +319,8 @@ function vqInitViewer(sequences, mountId, clusters) {
   const clsItems = _countedItems(sequences, _seqFilterClass,
                                  Object.keys(_CLASS_FILTER_LABEL), _CLASS_FILTER_LABEL);
   const novItems = _countedItems(sequences, _seqFilterNovelty, _NOVELTY_ORDER, _NOVELTY_LABEL);
+  const hasEve   = sequences.some(s => s.eve_result && (s.eve_result.hits || []).length);
+  const eveItems = hasEve ? _countedItems(sequences, _seqFilterEve, _EVE_ORDER, _EVE_LABEL) : [];
   const hasLlm   = sequences.some(s => s.llm_output != null);
 
   el.innerHTML = `
@@ -397,8 +399,8 @@ function vqInitViewer(sequences, mountId, clusters) {
         <option value="len-asc">Length: short → long</option>
         <option value="id-asc">Sequence ID (A→Z)</option>
       </select>
-      <button class="vq-btn vq-btn--ghost vq-btn--sm" id="viewer-filter-toggle"
-              type="button" aria-expanded="false" aria-controls="viewer-filter-panel">
+      <button class="vq-btn vq-btn--ghost vq-btn--sm active" id="viewer-filter-toggle"
+              type="button" aria-expanded="true" aria-controls="viewer-filter-panel">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2" aria-hidden="true">
           <line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/>
@@ -410,96 +412,115 @@ function vqInitViewer(sequences, mountId, clusters) {
       </button>
     </div>
 
-    <div class="vq-filter-panel" id="viewer-filter-panel" hidden>
-      <div class="vq-filter-panel__grid">
-
-        <div class="vq-filter-field">
-          <span class="vq-filter-field__label">Length (nt)</span>
-          <div class="vq-range">
-            <input class="vq-input vq-input--sm" type="number" id="viewer-len-min"
-                   min="0" step="1" placeholder="min" aria-label="Min sequence length">
-            <span class="vq-filter-sep">–</span>
-            <input class="vq-input vq-input--sm" type="number" id="viewer-len-max"
-                   min="0" step="1" placeholder="max" aria-label="Max sequence length">
-          </div>
+    <div class="vq-filter-panel" id="viewer-filter-panel">
+      <div class="vq-fp-section">
+        <div class="vq-fp-section__head">Taxonomy, Classification &amp; Origin</div>
+        <div class="vq-fp-grid vq-fp-grid--selects">
+          ${_msField('viewer-ms-family', 'Family', 'All families', families)}
+          ${_msField('viewer-ms-phylum', 'Phylum', 'All phyla',    phyla)}
+          ${_msField('viewer-ms-genus',  'Genus',  'All genera',   genera)}
+          ${clsItems.length ? _msField('viewer-ms-cls', 'Classification', 'All classes', clsItems) : ''}
+          ${novItems.length ? _msField('viewer-ms-nov', 'Novelty', 'All novelty tiers', novItems) : ''}
+          ${eveItems.length ? _msField('viewer-ms-eve', 'EVE status', 'All EVE flags', eveItems) : ''}
+          ${nReps ? `
+          <div class="vq-filter-field">
+            <span class="vq-filter-field__label">Clusters</span>
+            <select class="vq-select" id="viewer-clu-mode" aria-label="Cluster representatives"
+                    title="Representatives: one sequence per cluster (★). Reps + unclustered: also the sequences in no cluster — a non-redundant set.">
+              <option value="">All (${sequences.length})</option>
+              <option value="rep">Representatives ★ (${nReps})</option>
+              <option value="nr">Reps + unclustered (${sequences.length - nClustered + nReps})</option>
+            </select>
+          </div>` : ''}
         </div>
-
-        <div class="vq-filter-field vq-filter-field--wide">
-          <span class="vq-filter-field__label">BLAST hits</span>
-          <div class="vq-blast-filter">
-            <span class="vq-filter-sub">Identity&nbsp;%</span>
-            <div class="vq-range">
-              <input class="vq-input vq-input--sm" type="number" id="viewer-ident-min"
-                     min="0" max="100" step="0.1" placeholder="min" aria-label="Min identity %">
-              <span class="vq-filter-sep">–</span>
-              <input class="vq-input vq-input--sm" type="number" id="viewer-ident-max"
-                     min="0" max="100" step="0.1" placeholder="max" aria-label="Max identity %">
-            </div>
-            <span class="vq-filter-sub">Coverage&nbsp;%</span>
-            <div class="vq-range">
-              <input class="vq-input vq-input--sm" type="number" id="viewer-cov-min"
-                     min="0" max="100" step="0.1" placeholder="min" aria-label="Min coverage %">
-              <span class="vq-filter-sep">–</span>
-              <input class="vq-input vq-input--sm" type="number" id="viewer-cov-max"
-                     min="0" max="100" step="0.1" placeholder="max" aria-label="Max coverage %">
-            </div>
-            <label class="vq-filter-check">
-              <input type="checkbox" id="viewer-filter-refseq"> BLASTx RefSeq
-            </label>
-            <label class="vq-filter-check">
-              <input type="checkbox" id="viewer-filter-blastx"> BLASTx NR
-            </label>
-            <label class="vq-filter-check">
-              <input type="checkbox" id="viewer-filter-blastn"> BLASTn
-            </label>
-          </div>
-        </div>
-
-        ${nReps ? `
-        <div class="vq-filter-field">
-          <span class="vq-filter-field__label">Clusters</span>
-          <select class="vq-select" id="viewer-clu-mode" aria-label="Cluster representatives"
-                  title="Representatives: one sequence per cluster (★). Reps + unclustered: also the sequences in no cluster — a non-redundant set.">
-            <option value="">All (${sequences.length})</option>
-            <option value="rep">Representatives ★ (${nReps})</option>
-            <option value="nr">Reps + unclustered (${sequences.length - nClustered + nReps})</option>
-          </select>
-        </div>` : ''}
-
-        ${_msField('viewer-ms-family', 'Family', 'All families', families)}
-        ${_msField('viewer-ms-phylum', 'Phylum', 'All phyla',    phyla)}
-        ${_msField('viewer-ms-genus',  'Genus',  'All genera',   genera)}
-        ${clsItems.length ? _msField('viewer-ms-cls', 'Classification', 'All classes', clsItems) : ''}
-        ${novItems.length ? _msField('viewer-ms-nov', 'Novelty', 'All novelty tiers', novItems) : ''}
-
-        ${hasHeur ? `
-        <div class="vq-filter-field">
-          <span class="vq-filter-field__label">Heuristic score</span>
-          <div class="vq-range">
-            <input class="vq-input vq-input--sm" type="number" id="viewer-heur-min"
-                   min="0" max="100" step="1" placeholder="min" aria-label="Min heuristic score">
-            <span class="vq-filter-sep">–</span>
-            <input class="vq-input vq-input--sm" type="number" id="viewer-heur-max"
-                   min="0" max="100" step="1" placeholder="max" aria-label="Max heuristic score">
-          </div>
-        </div>` : ''}
-
-        ${hasLlm ? `
-        <div class="vq-filter-field">
-          <span class="vq-filter-field__label">LLM score</span>
-          <div class="vq-range">
-            <input class="vq-input vq-input--sm" type="number" id="viewer-llm-min"
-                   min="0" max="100" step="1" placeholder="min" aria-label="Min LLM score">
-            <span class="vq-filter-sep">–</span>
-            <input class="vq-input vq-input--sm" type="number" id="viewer-llm-max"
-                   min="0" max="100" step="1" placeholder="max" aria-label="Max LLM score">
-          </div>
-        </div>` : ''}
-
       </div>
+
+      <div class="vq-fp-section vq-fp-section--split">
+        <div class="vq-fp-group">
+          <div class="vq-fp-section__head">Length &amp; Confidence Scores</div>
+          <div class="vq-fp-ranges">
+            <div class="vq-filter-field">
+              <span class="vq-filter-field__label">Length (nt)</span>
+              <div class="vq-range">
+                <input class="vq-input vq-input--sm" type="number" id="viewer-len-min"
+                       min="0" step="1" placeholder="min" aria-label="Min sequence length">
+                <span class="vq-filter-sep">–</span>
+                <input class="vq-input vq-input--sm" type="number" id="viewer-len-max"
+                       min="0" step="1" placeholder="max" aria-label="Max sequence length">
+              </div>
+            </div>
+
+            ${hasHeur ? `
+            <div class="vq-filter-field">
+              <span class="vq-filter-field__label">Heuristic score</span>
+              <div class="vq-range">
+                <input class="vq-input vq-input--sm" type="number" id="viewer-heur-min"
+                       min="0" max="100" step="1" placeholder="0" aria-label="Min heuristic score">
+                <span class="vq-filter-sep">–</span>
+                <input class="vq-input vq-input--sm" type="number" id="viewer-heur-max"
+                       min="0" max="100" step="1" placeholder="100" aria-label="Max heuristic score">
+              </div>
+            </div>` : ''}
+
+            ${hasLlm ? `
+            <div class="vq-filter-field">
+              <span class="vq-filter-field__label">LLM score</span>
+              <div class="vq-range">
+                <input class="vq-input vq-input--sm" type="number" id="viewer-llm-min"
+                       min="0" max="100" step="1" placeholder="0" aria-label="Min LLM score">
+                <span class="vq-filter-sep">–</span>
+                <input class="vq-input vq-input--sm" type="number" id="viewer-llm-max"
+                       min="0" max="100" step="1" placeholder="100" aria-label="Max LLM score">
+              </div>
+            </div>` : ''}
+          </div>
+        </div>
+
+        <div class="vq-fp-group vq-fp-group--blast">
+          <div class="vq-fp-section__head">BLAST Evidence</div>
+          <div class="vq-blast-filter">
+            <div class="vq-filter-field">
+              <span class="vq-filter-field__label">Identity (%)</span>
+              <div class="vq-range">
+                <input class="vq-input vq-input--sm" type="number" id="viewer-ident-min"
+                       min="0" max="100" step="0.1" placeholder="min" aria-label="Min identity %">
+                <span class="vq-filter-sep">–</span>
+                <input class="vq-input vq-input--sm" type="number" id="viewer-ident-max"
+                       min="0" max="100" step="0.1" placeholder="max" aria-label="Max identity %">
+              </div>
+            </div>
+            <div class="vq-filter-field">
+              <span class="vq-filter-field__label">Coverage (%)</span>
+              <div class="vq-range">
+                <input class="vq-input vq-input--sm" type="number" id="viewer-cov-min"
+                       min="0" max="100" step="0.1" placeholder="min" aria-label="Min coverage %">
+                <span class="vq-filter-sep">–</span>
+                <input class="vq-input vq-input--sm" type="number" id="viewer-cov-max"
+                       min="0" max="100" step="0.1" placeholder="max" aria-label="Max coverage %">
+              </div>
+            </div>
+            <div class="vq-filter-field">
+              <span class="vq-filter-field__label">Require hits in</span>
+              <div class="vq-fp-checks">
+                <label class="vq-filter-check">
+                  <input type="checkbox" id="viewer-filter-refseq"> BLASTx RefSeq
+                </label>
+                <label class="vq-filter-check">
+                  <input type="checkbox" id="viewer-filter-blastx"> BLASTx NR
+                </label>
+                <label class="vq-filter-check">
+                  <input type="checkbox" id="viewer-filter-blastn"> BLASTn
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="vq-filter-panel__foot">
+        <span class="vq-fp-hint">Filters apply live to the sequence list below</span>
         <button class="vq-btn vq-btn--ghost vq-btn--sm" id="viewer-filter-clear" type="button">
-          Clear filters
+          Clear all filters
         </button>
       </div>
     </div>
@@ -524,6 +545,7 @@ function vqInitViewer(sequences, mountId, clusters) {
   _wireMultiSelect('viewer-ms-genus',  _VW.tax.genus);
   _wireMultiSelect('viewer-ms-cls',    _VW.tax.cls);
   _wireMultiSelect('viewer-ms-nov',    _VW.tax.nov);
+  _wireMultiSelect('viewer-ms-eve',    _VW.tax.eve);
 
   // Retractable filter panel
   const filterToggle = document.getElementById('viewer-filter-toggle');
@@ -596,21 +618,31 @@ function _llmFailed(l) {
   return !!l && Object.prototype.hasOwnProperty.call(_LLM_ERROR_LABELS, l.classification);
 }
 
+/* Normalise legacy "viral-known" / "viral-unknown" classes from older JSONs
+   to the binary "viral" | "non-viral" scheme (distance to known viruses lives
+   in the novelty tier). */
+function _normClass(cls) {
+  if (cls === 'viral-known' || cls === 'viral-unknown') return 'viral';
+  return cls || '';
+}
+
 /* Heuristic-primary: the rule-based score leads; the LLM score is the
    fallback only when no heuristic score is present. */
 function _primaryScore(seq) {
   const h = seq.heuristic_output, l = seq.llm_output;
-  if (h) return { score: h.vq_score, cls: h.classification, src: 'heur' };
-  if (l && !_llmFailed(l)) return { score: l.vq_score, cls: l.classification, src: 'llm' };
+  if (h) return { score: h.vq_score, cls: _normClass(h.classification), src: 'heur' };
+  if (l && !_llmFailed(l)) return { score: l.vq_score, cls: _normClass(l.classification), src: 'llm' };
   return null;
 }
 
 /* Classification / novelty used by the filters — those of the primary score
    (heuristic, else a successful LLM output), so they match the header chip. */
 const _CLASS_FILTER_LABEL = {
-  'viral-known': 'Viral known', 'viral-unknown': 'Viral unknown', 'non-viral': 'Non-viral',
+  'viral': 'Viral', 'non-viral': 'Non-viral',
 };
 const _NOVELTY_ORDER = ['known', 'variant', 'novel-species', 'divergent', 'highly-divergent', 'non-viral'];
+const _EVE_ORDER     = ['EVE', 'EVE-partial', 'none'];
+const _EVE_LABEL     = { 'EVE': 'EVE', 'EVE-partial': 'EVE-partial', 'none': 'No host hit' };
 function _seqFilterClass(seq) {
   return _primaryScore(seq)?.cls || null;
 }
@@ -619,6 +651,9 @@ function _seqFilterNovelty(seq) {
   if (h && h.novelty) return h.novelty;
   if (l && !_llmFailed(l) && l.novelty) return l.novelty;
   return null;
+}
+function _seqFilterEve(seq) {
+  return (seq.eve_result && (seq.eve_result.hits || []).length) ? seq.eve_result.status : 'none';
 }
 /* Multi-select items with counts, in a fixed order, for values present. */
 function _countedItems(sequences, keyOf, order, labels) {
@@ -659,11 +694,13 @@ function _scoreChips(seq) {
   const esc = VQ.esc;
   const h = seq.heuristic_output, l = seq.llm_output;
   if (!h && !l) return '';
+  const hCls = h ? _normClass(h.classification) : null;
+  const lCls = l && !_llmFailed(l) ? _normClass(l.classification) : null;
   const chips = [];
-  if (h) chips.push(_scoreChip('H',  h.vq_score, h.classification));
-  if (l) chips.push(_llmFailed(l) ? _errorChip('AI', l) : _scoreChip('AI', l.vq_score, l.classification));
-  const disagree = (h && l && !_llmFailed(l) && h.classification !== l.classification)
-    ? `<span class="vq-score-disagree" title="Heuristic and AI disagree: ${esc(h.classification)} vs ${esc(l.classification)}">⚠</span>`
+  if (h) chips.push(_scoreChip('H',  h.vq_score, hCls));
+  if (l) chips.push(_llmFailed(l) ? _errorChip('AI', l) : _scoreChip('AI', l.vq_score, lCls));
+  const disagree = (hCls && lCls && hCls !== lCls)
+    ? `<span class="vq-score-disagree" title="Heuristic and AI disagree: ${esc(hCls)} vs ${esc(lCls)}">⚠</span>`
     : '';
   return `<span class="vq-score-chips">${chips.join('')}${disagree}</span>`;
 }
@@ -718,7 +755,7 @@ function _heurColumn(h, safe) {
               style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;
                      border-radius:50%;border:1px solid var(--vq-border-dark);color:var(--vq-text-3);
                      font-size:10px;font-weight:700;cursor:help;flex:0 0 auto;margin-right:auto">?</span>
-        <span class="vq-badge vq-badge--${esc(h.classification)}">${esc(h.classification)}</span>
+        <span class="vq-badge vq-badge--${esc(_normClass(h.classification))}">${esc(_normClass(h.classification))}</span>
       </div>
       <div class="vq-score-col__num">${h.vq_score}<small> / 100</small></div>
       ${_noveltyRow(h)}
@@ -750,7 +787,7 @@ function _llmColumn(l) {
     <div class="vq-score-col">
       <div class="vq-score-col__head">
         <span class="vq-score-col__title">AI · LLM analysis</span>
-        <span class="vq-badge vq-badge--${esc(l.classification)}">${esc(l.classification)}</span>
+        <span class="vq-badge vq-badge--${esc(_normClass(l.classification))}">${esc(_normClass(l.classification))}</span>
       </div>
       <div class="vq-score-col__num">${l.vq_score}<small> / 100</small></div>
       ${_noveltyRow(l)}
@@ -796,6 +833,8 @@ function _searchHay(s) {
     t.scientific_name, t.species, t.genus, t.subfamily, t.family,
     t.order, t.class, t.phylum, t.kingdom, t.clade, t.no_rank,
     s.heuristic_output?.blastn_species,
+    s.eve_result?.status,
+    s.eve_result?.host_contig,
   ];
 
   ['blastx_hits', 'blastx_nr_hits', 'blastn_hits'].forEach(key => {
@@ -806,6 +845,9 @@ function _searchHay(s) {
         hit.subject_id   ?? hit.accession,
       );
     });
+  });
+  (s.eve_result?.hits || []).forEach(hit => {
+    parts.push(hit.sseqid, hit.stitle);
   });
 
   const hay = parts.filter(Boolean).join(' ').toLowerCase();
@@ -879,6 +921,7 @@ function _updateFilterBadge() {
   if (_VW.tax.genus.size)  n++;
   if (_VW.tax.cls.size)    n++;
   if (_VW.tax.nov.size)    n++;
+  if (_VW.tax.eve.size)    n++;
   if (has('viewer-heur-min') || has('viewer-heur-max')) n++;
   if (has('viewer-llm-min')  || has('viewer-llm-max'))  n++;
   badge.textContent = String(n);
@@ -892,6 +935,7 @@ function _applyFilters() {
   const genSet  = _VW.tax.genus;
   const clsSet  = _VW.tax.cls;
   const novSet  = _VW.tax.nov;
+  const eveSet  = _VW.tax.eve;
   const heurMin = _numVal('viewer-heur-min');
   const heurMax = _numVal('viewer-heur-max');
   const llmMin  = _numVal('viewer-llm-min');
@@ -925,6 +969,7 @@ function _applyFilters() {
     if (genSet.size && !genSet.has(t.genus))  return false;
     if (clsSet.size && !clsSet.has(_seqFilterClass(s)))   return false;
     if (novSet.size && !novSet.has(_seqFilterNovelty(s))) return false;
+    if (eveSet.size && !eveSet.has(_seqFilterEve(s)))     return false;
     // Score ranges: a bound is set but the score is absent → exclude.
     if (heurMin !== null || heurMax !== null) {
       const hs = s.heuristic_output?.vq_score;
@@ -1039,6 +1084,19 @@ function _seqCard(seq) {
   const refseqCount  = (seq.blastx_hits || []).length;
   const nrCount      = (seq.blastx_nr_hits || []).length;
   const blastKind    = _defaultBlastKind(seq);
+  const eve          = (seq.eve_result && (seq.eve_result.hits || []).length) ? seq.eve_result : null;
+  const eveBadge     = eve
+    ? `<span class="vq-badge ${eve.status === 'EVE' ? 'vq-badge--eve' : 'vq-badge--eve-partial'}"
+             title="Host genome alignment (${esc(eve.status)}): ${esc(eve.host_contig)} · ${eve.best_identity.toFixed(1)}% identity · ${eve.merged_query_coverage.toFixed(1)}% merged coverage">${esc(eve.status)}</span>`
+    : '';
+  const novTier      = _seqFilterNovelty(seq);
+  const novFlags     = (seq.heuristic_output?.novelty === novTier ? seq.heuristic_output.novelty_flags : []) || [];
+  const novTip       = (novTier && _NOVELTY_LABEL[novTier])
+    ? `Novelty tier: ${_NOVELTY_LABEL[novTier]}${novFlags.length ? ' · ' + novFlags.join(', ') : ''}`
+    : '';
+  const novBadge     = (novTier && _NOVELTY_LABEL[novTier])
+    ? `<span class="vq-nov vq-nov--${novTier}" title="${esc(novTip)}">${esc(_NOVELTY_LABEL[novTier])}</span>`
+    : '';
 
   // Per-sequence low-complexity toggle — only offered when this sequence has
   // dust-masked regions of its own.
@@ -1084,6 +1142,8 @@ function _seqCard(seq) {
         ${seq.cluster_id ? (_VW.repIds.has(seq.id)
           ? `<span class="vq-badge vq-badge--cluster" title="Representative of ${esc(seq.cluster_id)}">★ ${esc(seq.cluster_id)}</span>`
           : `<span class="vq-badge vq-badge--cluster" title="Member of ${esc(seq.cluster_id)}">${esc(seq.cluster_id)}</span>`) : ''}
+        ${novBadge}
+        ${eveBadge}
         ${_scoreChips(seq)}
       </div>
       <div class="vq-section-actions" style="margin-left:auto;">
@@ -1182,6 +1242,10 @@ function _seqCard(seq) {
           <button class="vq-subtab${blastKind === 'nr' ? ' active' : ''}" type="button" data-blast="nr" role="tab">
             BLASTx · NR<span class="vq-subtab__count">${nrCount}</span>
           </button>
+          ${eve ? `
+          <button class="vq-subtab" type="button" data-blast="eve" role="tab">
+            Host Genome (EVE)<span class="vq-subtab__count">${eve.hits.length}</span>
+          </button>` : ''}
         </div>
         <div class="vq-panel__body" id="blast-body-${safe}"></div>
       </div>
@@ -1247,6 +1311,10 @@ function _seqCard(seq) {
   const subtabs   = card.querySelectorAll('.vq-subtab');
   const blastBody = card.querySelector('#blast-body-' + safe);
   const renderBlast = (kind) => {
+    if (kind === 'eve') {
+      blastBody.innerHTML = _eveBlastTable(eve);
+      return;
+    }
     blastBody.innerHTML = _blastTable(_blastHits(seq, kind), kind);
   };
   subtabs.forEach(t => t.addEventListener('click', () => {
@@ -1384,6 +1452,35 @@ function _blastTable(hits, kind) {
     </table>`;
 }
 
+function _eveBlastTable(eve) {
+  const hits = (eve && eve.hits) || [];
+  if (!hits.length) {
+    return '<div class="vq-empty" style="padding:24px 16px">No host genome alignments.</div>';
+  }
+  const esc = VQ.esc;
+  const rows = hits.map((h, i) => `
+    <tr>
+      <td class="vq-td--mono">${esc(h.sseqid)}${i === 0 ? ' <span class="vq-badge vq-badge--eve" style="margin-left:4px">best</span>' : ''}</td>
+      <td>${esc(h.stitle || h.sseqid)}</td>
+      <td class="vq-td--num">${h.pident != null ? h.pident.toFixed(1) + '%' : '—'}</td>
+      <td class="vq-td--num">${h.qcovhsp != null ? (+h.qcovhsp).toFixed(1) + '%' : '—'}</td>
+      <td class="vq-td--num">${h.evalue != null ? h.evalue.toExponential(1) : '—'}</td>
+      <td class="vq-td--num">${h.bit_score != null ? Math.round(h.bit_score) : '—'}</td>
+      <td class="vq-td--num vq-td--mono">${h.qstart}–${h.qend}</td>
+      <td class="vq-td--num vq-td--mono">${h.sstart.toLocaleString()}–${h.send.toLocaleString()} (${esc(h.strand || '+')})</td>
+    </tr>`).join('');
+  return `
+    <table class="vq-table">
+      <thead>
+        <tr>
+          <th>Host contig</th><th>Title</th><th>Identity</th>
+          <th>HSP Cov</th><th>E-value</th><th>Bit score</th><th>Viral range</th><th>Host range</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
 // ── Per-card export menu ───────────────────────────────────────────────────
 
 function _seqExportMenu(safeId) {
@@ -1503,11 +1600,72 @@ const _sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── Genome SVG ────────────────────────────────────────────────────────────────
 
+/* Extract the best viral BLAST alignment track(s) (BLASTx and/or BLASTn) that
+   carry nucleotide query coordinates on the contig. */
+function _bestAlignTracks(seq) {
+  const tracks = [];
+  const hasCoords = h => h && h.query_start != null && h.query_end != null
+    && Number.isFinite(+h.query_start) && Number.isFinite(+h.query_end)
+    && (+h.query_start > 0 || +h.query_end > 0);
+
+  const nrBest  = (seq.blastx_nr_hits || []).find(hasCoords);
+  const refBest = (seq.blastx_hits    || []).find(hasCoords);
+  const bx = nrBest || refBest;
+  if (bx) {
+    const qs = +bx.query_start, qe = +bx.query_end;
+    tracks.push({
+      key:      'blastx',
+      gutter:   'BLASTx',
+      source:   nrBest ? 'BLASTx · NR' : 'BLASTx · RefSeq',
+      qstart:   Math.min(qs, qe),
+      qend:     Math.max(qs, qe),
+      strand:   qs <= qe ? '+' : '-',
+      pident:   bx.pct_identity,
+      cov:      bx.query_coverage,
+      evalue:   bx.e_value,
+      bitScore: bx.bit_score,
+      alnLen:   bx.aln_length,
+      alnUnit:  'aa',
+      title:    bx.species || bx.subject_title || bx.subject_id || 'Best BLASTx hit',
+      subjectId: bx.subject_id || '',
+      color:    'var(--vq-success)',
+      bg:       '#dcfce7',
+      stroke:   '#157347',
+    });
+  }
+
+  const bn = (seq.blastn_hits || []).find(hasCoords);
+  if (bn) {
+    const qs = +bn.query_start, qe = +bn.query_end;
+    tracks.push({
+      key:      'blastn',
+      gutter:   'BLASTn',
+      source:   'BLASTn',
+      qstart:   Math.min(qs, qe),
+      qend:     Math.max(qs, qe),
+      strand:   qs <= qe ? '+' : '-',
+      pident:   bn.pident,
+      cov:      bn.qcovhsp,
+      evalue:   bn.evalue,
+      bitScore: bn.bit_score,
+      alnLen:   Math.abs(qe - qs) + 1,
+      alnUnit:  'nt',
+      title:    bn.stitle || bn.accession || 'Best BLASTn hit',
+      subjectId: bn.accession || '',
+      color:    'var(--vq-accent)',
+      bg:       '#dbeafe',
+      stroke:   '#1a6cb8',
+    });
+  }
+
+  return tracks;
+}
+
 function _genomeSVG(seq, containerWidth) {
   const orfs   = seq.orfs || [];
   const seqLen = seq.length || 1;
 
-  const PAD_L = 50;   // wider left gutter for frame labels
+  const PAD_L = 56;   // wider left gutter for frame & alignment track labels
   const PAD_R = 24;
 
   // Long genomes get more horizontal pixels so the bars stay readable and
@@ -1562,6 +1720,17 @@ function _genomeSVG(seq, containerWidth) {
   const LANE_G = 12;
   const STRAND_GAP = 14;   // gap between + and - frame groups
 
+  // ── Best viral BLAST alignment track(s) (when coordinates exist) ─────────
+  const alnTracks = _bestAlignTracks(seq);
+  const ALN_H     = 14;
+  const ALN_GAP   = 14;
+  const ALN_ROW_G = 6;
+
+  // ── Host-genome EVE alignment track (bottom bar, when --host-genome hit) ──
+  const eve      = (seq.eve_result && (seq.eve_result.hits || []).length) ? seq.eve_result : null;
+  const EVE_H    = 14;
+  const EVE_GAP  = 14;
+
   // Each lane: enough vertical room for the ORF bar + its domain stack.
   const laneDomMax = new Array(nLanes).fill(0);
   orfsWithFrame.forEach(o => {
@@ -1575,6 +1744,18 @@ function _genomeSVG(seq, containerWidth) {
     cy += h;
     if (i === 2) cy += STRAND_GAP;   // separator between + and - strand frames
   });
+
+  let alnTrackY = null;
+  if (alnTracks.length) {
+    alnTrackY = cy + ALN_GAP;
+    cy = alnTrackY + alnTracks.length * ALN_H + (alnTracks.length - 1) * ALN_ROW_G + 8;
+  }
+
+  let eveTrackY = null;
+  if (eve) {
+    eveTrackY = cy + EVE_GAP;
+    cy = eveTrackY + EVE_H + 10;
+  }
 
   const totalH = cy + 36;
 
@@ -1769,6 +1950,183 @@ function _genomeSVG(seq, containerWidth) {
     });
   });
 
+  // ── Best viral BLAST alignment track(s) (BLASTx / BLASTn) ───────────────
+  if (alnTracks.length && alnTrackY != null) {
+    svg.append('line')
+      .attr('x1', PAD_L).attr('x2', PAD_L + drawW)
+      .attr('y1', alnTrackY - 7).attr('y2', alnTrackY - 7)
+      .attr('stroke', 'var(--vq-border-dark)').attr('stroke-width', 1.1)
+      .attr('stroke-dasharray', '2,3');
+
+    const alnG = svg.append('g').attr('class', 'vq-best-aln-track');
+
+    alnTracks.forEach((t, ti) => {
+      const ty = alnTrackY + ti * (ALN_H + ALN_ROW_G);
+
+      gutterG.append('text')
+        .attr('x', PAD_L - 8)
+        .attr('y', ty + ALN_H / 2 + 3.5)
+        .attr('text-anchor', 'end')
+        .attr('font-size', 9)
+        .attr('font-weight', 700)
+        .attr('font-family', 'var(--vq-font-mono)')
+        .attr('fill', t.stroke)
+        .text(t.gutter);
+
+      // Subtle contig backbone
+      alnG.append('rect')
+        .attr('x', PAD_L).attr('y', ty + ALN_H / 2 - 2)
+        .attr('width', drawW).attr('height', 4)
+        .attr('rx', 2)
+        .attr('fill', t.bg)
+        .attr('opacity', 0.9);
+
+      const ax1 = PAD_L + SCALE(Math.max(0, t.qstart - 1));
+      const ax2 = PAD_L + SCALE(Math.min(seqLen, t.qend));
+      const abw = Math.max(ax2 - ax1, 4);
+
+      const tipHTML = () => {
+        const esc = VQ.esc;
+        return `
+          <div class="vq-tooltip__title">Best Alignment · ${esc(t.source)}</div>
+          <div class="vq-tooltip__row">
+            <span class="vq-tooltip__key">Best hit</span><span>${esc(t.title)}</span>
+            ${t.subjectId ? `<span class="vq-tooltip__key">Accession</span><span>${esc(t.subjectId)}</span>` : ''}
+            <span class="vq-tooltip__key">Identity</span><span>${t.pident != null ? (+t.pident).toFixed(1) + '%' : '—'}</span>
+            <span class="vq-tooltip__key">Coverage</span><span>${t.cov != null ? (+t.cov).toFixed(1) + '%' : '—'}</span>
+            <span class="vq-tooltip__key">Query range</span><span>${t.qstart.toLocaleString()}–${t.qend.toLocaleString()} nt (${esc(t.strand)})</span>
+            ${t.alnLen ? `<span class="vq-tooltip__key">Aln length</span><span>${t.alnLen.toLocaleString()} ${esc(t.alnUnit)}</span>` : ''}
+            <span class="vq-tooltip__key">E-value</span><span>${t.evalue != null ? (+t.evalue).toExponential(1) : '—'}</span>
+            <span class="vq-tooltip__key">Bit score</span><span>${t.bitScore != null ? Math.round(+t.bitScore).toLocaleString() : '—'}</span>
+          </div>`;
+      };
+
+      alnG.append('rect')
+        .attr('class', `vq-aln-bar vq-aln-bar--${t.key}`)
+        .attr('x', ax1).attr('y', ty)
+        .attr('width', abw).attr('height', ALN_H)
+        .attr('rx', 3)
+        .attr('fill', t.color)
+        .attr('stroke', t.stroke)
+        .attr('stroke-width', 1)
+        .attr('opacity', 0.92)
+        .style('cursor', 'pointer')
+        .on('mousemove', evt => VQ.tooltipShow(tipHTML(), evt))
+        .on('mouseleave', VQ.tooltipHide);
+
+      const shortName = t.title.length > 34 ? t.title.slice(0, 33) + '…' : t.title;
+      const pctParts = [
+        t.pident != null ? `${(+t.pident).toFixed(1)}% id` : null,
+        t.cov != null ? `${(+t.cov).toFixed(0)}% cov` : null,
+      ].filter(Boolean).join(' · ');
+      const lbl = `${shortName}${pctParts ? ' (' + pctParts + ')' : ''}`;
+      if (abw > lbl.length * 5.6 + 10) {
+        alnG.append('text')
+          .attr('x', ax1 + abw / 2).attr('y', ty + ALN_H / 2 + 3.5)
+          .attr('text-anchor', 'middle')
+          .attr('font-size', 9.5).attr('font-weight', 600)
+          .attr('fill', '#ffffff')
+          .attr('pointer-events', 'none')
+          .text(lbl);
+      } else if (pctParts && abw > pctParts.length * 5.8 + 8) {
+        alnG.append('text')
+          .attr('x', ax1 + abw / 2).attr('y', ty + ALN_H / 2 + 3.5)
+          .attr('text-anchor', 'middle')
+          .attr('font-size', 9).attr('font-weight', 600)
+          .attr('fill', '#ffffff')
+          .attr('pointer-events', 'none')
+          .text(pctParts);
+      }
+    });
+  }
+
+  // ── Host genome (EVE) alignment track at the bottom ─────────────────────
+  if (eve && eveTrackY != null) {
+    const eveHits = eve.hits || [];
+    const bestHit = eveHits[0];
+
+    // Separator between upper tracks and host-genome alignment track
+    svg.append('line')
+      .attr('x1', PAD_L).attr('x2', PAD_L + drawW)
+      .attr('y1', eveTrackY - 7).attr('y2', eveTrackY - 7)
+      .attr('stroke', 'var(--vq-border-dark)').attr('stroke-width', 1.2)
+      .attr('stroke-dasharray', '2,3');
+
+    // Left gutter label (pinned on horizontal scroll)
+    gutterG.append('text')
+      .attr('x', PAD_L - 8)
+      .attr('y', eveTrackY + EVE_H / 2 + 3.5)
+      .attr('text-anchor', 'end')
+      .attr('font-size', 9.5)
+      .attr('font-weight', 700)
+      .attr('font-family', 'var(--vq-font-mono)')
+      .attr('fill', 'var(--vq-eve)')
+      .text('Host');
+
+    // Full-length host-track backbone representing the viral contig span
+    const eveG = svg.append('g').attr('class', 'vq-eve-track');
+    eveG.append('rect')
+      .attr('x', PAD_L).attr('y', eveTrackY + EVE_H / 2 - 2)
+      .attr('width', drawW).attr('height', 4)
+      .attr('rx', 2)
+      .attr('fill', '#e9d5ff')
+      .attr('opacity', 0.85);
+
+    const hspTooltip = (h, isBest) => {
+      const esc = VQ.esc;
+      return `
+        <div class="vq-tooltip__title">Host Genome Alignment · ${esc(eve.status)}${isBest ? ' (best)' : ''}</div>
+        <div class="vq-tooltip__row">
+          <span class="vq-tooltip__key">Host contig</span><span>${esc(h.sseqid)}</span>
+          <span class="vq-tooltip__key">Identity</span><span>${h.pident.toFixed(1)}%</span>
+          <span class="vq-tooltip__key">Coverage</span><span>${h.qcovhsp.toFixed(1)}%</span>
+          <span class="vq-tooltip__key">Viral region</span><span>${h.qstart.toLocaleString()}–${h.qend.toLocaleString()} nt</span>
+          <span class="vq-tooltip__key">Host region</span><span>${h.sstart.toLocaleString()}–${h.send.toLocaleString()} nt (${esc(h.strand || '+')})</span>
+          <span class="vq-tooltip__key">Aln length</span><span>${h.aln_length.toLocaleString()} bp</span>
+          <span class="vq-tooltip__key">E-value</span><span>${h.evalue != null ? h.evalue.toExponential(1) : '—'}</span>
+          <span class="vq-tooltip__key">Bit score</span><span>${h.bit_score != null ? Math.round(h.bit_score) : '—'}</span>
+          ${eveHits.length > 1 ? `<span class="vq-tooltip__key">Total HSPs</span><span>${eveHits.length}</span>` : ''}
+        </div>`;
+    };
+
+    // Paint secondary HSPs underneath, then the best hit on top in vivid purple/magenta.
+    [...eveHits].reverse().forEach((h, revIdx) => {
+      const isBest = revIdx === eveHits.length - 1;
+      const hx1 = PAD_L + SCALE(Math.max(0, h.qstart - 1));
+      const hx2 = PAD_L + SCALE(Math.min(seqLen, h.qend));
+      const hbw = Math.max(hx2 - hx1, 4);
+      const fillCol = isBest
+        ? (eve.status === 'EVE' ? 'var(--vq-eve)' : 'var(--vq-eve-partial)')
+        : 'var(--vq-eve-partial)';
+
+      eveG.append('rect')
+        .attr('class', isBest ? 'vq-eve-bar-best' : 'vq-eve-bar-hsp')
+        .attr('x', hx1).attr('y', eveTrackY)
+        .attr('width', hbw).attr('height', EVE_H)
+        .attr('rx', 3)
+        .attr('fill', fillCol)
+        .attr('stroke', isBest ? '#581c87' : 'none')
+        .attr('stroke-width', isBest ? 1 : 0)
+        .attr('opacity', isBest ? 0.94 : 0.45)
+        .style('cursor', 'pointer')
+        .on('mousemove', evt => VQ.tooltipShow(hspTooltip(h, isBest), evt))
+        .on('mouseleave', VQ.tooltipHide);
+
+      if (isBest) {
+        const lbl = `${eve.status} · ${bestHit.sseqid} (${bestHit.pident.toFixed(1)}% id · ${bestHit.qcovhsp.toFixed(0)}% cov)`;
+        if (hbw > lbl.length * 5.6 + 10) {
+          eveG.append('text')
+            .attr('x', hx1 + hbw / 2).attr('y', eveTrackY + EVE_H / 2 + 3.5)
+            .attr('text-anchor', 'middle')
+            .attr('font-size', 9.5).attr('font-weight', 600)
+            .attr('fill', '#ffffff')
+            .attr('pointer-events', 'none')
+            .text(lbl);
+        }
+      }
+    });
+  }
+
   // ── Legend ──────────────────────────────────────────────────────────────
   const legendG = svg.append('g').attr('transform', `translate(${PAD_L}, ${totalH - 18})`);
   legendG.append('polygon')
@@ -1787,7 +2145,25 @@ function _genomeSVG(seq, containerWidth) {
     .style('font-size', '9.5px').style('fill', 'var(--vq-text-3)').text('HMM domain');
   // Coverage is NOT listed here — it has its own legend block at the top of the
   // coverage band (_drawCovLegend), next to the data it describes.
-  const legendX = 240;
+  let legendX = 236;
+  alnTracks.forEach(t => {
+    legendG.append('rect').attr('x', legendX).attr('width', 14).attr('height', 7).attr('rx', 2)
+      .attr('fill', t.color).attr('y', 1);
+    const alnLeg = `Best ${t.gutter}`;
+    legendG.append('text').attr('x', legendX + 19).attr('y', 8.5)
+      .style('font-size', '9.5px').style('fill', t.stroke).attr('font-weight', 600)
+      .text(alnLeg);
+    legendX += 26 + alnLeg.length * 5.8;
+  });
+  if (eve) {
+    legendG.append('rect').attr('x', legendX).attr('width', 14).attr('height', 7).attr('rx', 2)
+      .attr('fill', eve.status === 'EVE' ? 'var(--vq-eve)' : 'var(--vq-eve-partial)').attr('y', 1);
+    const eveLegText = `Host genome (${eve.status})`;
+    legendG.append('text').attr('x', legendX + 20).attr('y', 8.5)
+      .style('font-size', '9.5px').style('fill', 'var(--vq-eve)').attr('font-weight', 600)
+      .text(eveLegText);
+    legendX += 26 + eveLegText.length * 5.8;
+  }
   if (!fluidMode) {
     legendG.append('text').attr('x', legendX).attr('y', 8.5)
       .style('font-size', '9.5px').style('fill', 'var(--vq-text-3)')
@@ -2371,12 +2747,17 @@ function _mapInfoHTML(seq) {
   const strand = cov && (cov.bins_fwd || []).length === nb
                      && (cov.bins_rev || []).length === nb;
   const lowcx  = ((seq.seq_quality || {}).low_complexity_regions || []).length;
+  const alns   = _bestAlignTracks(seq);
+  const eve    = (seq.eve_result && (seq.eve_result.hits || []).length) ? seq.eve_result : null;
   return `
     <div class="vq-tooltip__title">Genome map</div>
-    ${_tipLead('ORFs, HMM domains and read support along the contig, in nucleotide coordinates.')}
+    ${_tipLead('ORFs, HMM domains, best viral alignments and read support along the contig, in nucleotide coordinates.')}
     ${_tipRow('var(--vq-accent)',  'ORF (+) — arrow points 5′→3′ on the forward strand; ORFs are laned by reading frame.')}
     ${_tipRow('var(--vq-warning)', 'ORF (−) — arrow points 3′→5′ on the reverse strand.')}
     ${_tipRow('var(--vq-dom-1)',   'HMM domain — profile hit (RVDB / Vfam / Pfam / EggNOG) drawn inside its ORF; each target gets its own colour.')}
+    ${alns.some(t => t.key === 'blastx') ? _tipRow('var(--vq-success)', 'Best BLASTx — span of the top protein alignment (NR or RefSeq) on the contig; hover for identity, coverage and E-value.') : ''}
+    ${alns.some(t => t.key === 'blastn') ? _tipRow('var(--vq-accent)',  'Best BLASTn — span of the top nucleotide alignment on the contig; hover for identity, coverage and E-value.') : ''}
+    ${eve ? _tipRow('var(--vq-eve)', `Host genome (${VQ.esc(eve.status)}) — bottom bar marking the viral region aligned to the host genome; hover any HSP for identity and coverage.`) : ''}
     ${cov ? _tipRow(qual ? 'var(--vq-success)' : 'var(--vq-accent)',
         qual ? 'Read coverage — bar height is depth, bar colour is mean base quality (green Q≥30, amber Q20–29, red Q&lt;20).'
              : 'Read coverage — depth per bin, from the reads aligned back to the contig.') : ''}
@@ -2409,7 +2790,8 @@ function _heurInfoHTML() {
     ${_tipRow('', 'Low-coverage penalty ×0.5 inside a BLAST component when the hit covers &lt;30% of the query.')}
     ${_tipRow('', 'Single-evidence penalty ×0.7 when only one component is present (no corroboration).')}
     ${_tipRow('', 'False-positive penalty ×0.2 when the dominant BLASTn hit is non-viral at ≥90% identity and ≥80% coverage — this one also forces the <strong>non-viral</strong> class.')}
-    ${_tipNote('Class: viral-known needs ≥90% identity and ≥70% coverage in a BLAST channel; otherwise viral-unknown.')}`;
+    ${_tipRow('', 'Host-genome EVE penalty (×0.15 to ×0.70) when --host-genome detects an alignment to the host genome; severe for high identity &amp; coverage and lighter (but still active) for weaker matches.')}
+    ${_tipNote('Class: viral when viral evidence holds; non-viral when no viral evidence is present or the dominant BLASTn hit is non-viral. Distance to known viruses is given by the novelty tier.')}`;
 }
 
 // Shared tooltip body for the sequence-quality legend info (?) badge.

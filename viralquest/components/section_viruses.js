@@ -37,21 +37,50 @@ function _fillHeight(wrap, minH) {
 //  VIROME — what was found: viruses, taxonomy, similarity, sequences
 // ════════════════════════════════════════════════════════════════════════
 
+let _lastEveScope = 'all';
+
 function _initViromeTab(report, mountId) {
   const el = document.getElementById(mountId || 'section-virome');
   if (!el) return;
 
   const esc       = VQ.esc;
-  const seqs      = report.sequences || [];
-  const viral     = seqs.filter(s => s.is_viral);
-  const hasBlastn = viral.some(s => (s.blastn_hits || []).length > 0);
-  const domainDbs = _domainDatabases(seqs);
-  const viruses   = _virusRows(viral);
-  const families  = new Set(viral.map(s => s.taxonomy?.family).filter(Boolean));
-  const known     = viruses.filter(v => !v.noHit && v.known > 0).length;
-  const novelty   = Object.fromEntries(_NOV_ORDER.map(t => [t, 0]));
-  viral.forEach(s => { novelty[_seqNovelty(s).tier]++; });
-  const putativeNovel = _NOVEL_TIERS.reduce((a, t) => a + novelty[t], 0);
+  const allSeqs   = report.sequences || [];
+  const allViral  = allSeqs.filter(s => s.is_viral);
+  const hasBlastn = allViral.some(s => (s.blastn_hits || []).length > 0);
+  const domainDbs = _domainDatabases(allSeqs);
+
+  const nFullEve = allViral.filter(s => _eveStatus(s) === 'EVE').length;
+  const nPartEve = allViral.filter(s => _eveStatus(s) === 'EVE-partial').length;
+  const nAnyEve  = nFullEve + nPartEve;
+  const nExo     = allViral.length - nAnyEve;
+  const hasEve   = nAnyEve > 0;
+  const hasBoth  = nFullEve > 0 && nPartEve > 0;
+
+  const validScopes = ['all', 'exogenous', ...(hasBoth ? ['no-full-eve'] : []), 'eve'];
+  let eveScope = (hasEve && validScopes.includes(_lastEveScope)) ? _lastEveScope : 'all';
+  let curSeqs  = allSeqs;
+  let curViral = allViral;
+  let contigs  = _contigRows(curViral);
+
+  const eveTags = [
+    nFullEve ? `<span class="vq-badge vq-badge--eve">${_fmtNum(nFullEve)} EVE</span>` : '',
+    nPartEve ? `<span class="vq-badge vq-badge--eve-partial">${_fmtNum(nPartEve)} EVE-partial</span>` : '',
+  ].filter(Boolean).join('');
+
+  const scopeBar = hasEve ? `
+    <div class="vq-eve-scope-bar" id="virome-eve-bar">
+      <div class="vq-eve-scope-bar__meta">
+        <span class="vq-eve-scope-bar__label">Origin / EVEs</span>
+        <span class="vq-eve-scope-bar__tags">${eveTags}</span>
+        <span class="vq-eve-scope-bar__hint">filters all Virome cards</span>
+      </div>
+      <div class="vq-toggle" id="virome-eve-toggle" role="tablist" aria-label="Filter virome by EVE origin">
+        <button class="vq-toggle__btn${eveScope === 'all' ? ' active' : ''}" type="button" data-eve-scope="all">All (${_fmtNum(allViral.length)})</button>
+        <button class="vq-toggle__btn${eveScope === 'exogenous' ? ' active' : ''}" type="button" data-eve-scope="exogenous">Hide EVEs (${_fmtNum(nExo)})</button>
+        ${hasBoth ? `<button class="vq-toggle__btn${eveScope === 'no-full-eve' ? ' active' : ''}" type="button" data-eve-scope="no-full-eve">Hide full EVEs (${_fmtNum(nExo + nPartEve)})</button>` : ''}
+        <button class="vq-toggle__btn${eveScope === 'eve' ? ' active' : ''}" type="button" data-eve-scope="eve">EVEs only (${_fmtNum(nAnyEve)})</button>
+      </div>
+    </div>` : '';
 
   const table = `
     <div class="vq-chart-card vq-span-3" id="stats-viruses-card">
@@ -64,18 +93,20 @@ function _initViromeTab(report, mountId) {
           <input class="vq-input vq-input--sm" type="search" id="stats-viruses-search"
                  placeholder="Filter contig, species, family…" aria-label="Filter detected viruses">
           <select class="vq-select" id="stats-viruses-novelty" aria-label="Filter by novelty tier"></select>
+          ${hasEve ? '<select class="vq-select" id="stats-viruses-eve" aria-label="Filter by EVE origin"></select>' : ''}
           <button class="vq-btn vq-btn--sm" type="button" id="stats-viruses-csv"
-                  title="Download the rows shown (filter and sort applied) as CSV">Export CSV</button>
+                  title="Download visible rows as CSV">Export CSV</button>
         </div>
       </div>
       <div class="vq-chart-card__body" style="justify-content:flex-start">
         <div class="vq-vt-wrap" id="stats-viruses-table"></div>
         <div class="vq-vt-legend">
-          <span>match quality:</span>
-          <span><span class="vq-q vq-q--hi">high</span> aa ≥90 · nt ≥95 · cov ≥70</span>
-          <span><span class="vq-q vq-q--ok">good</span> aa 70–90 · nt 85–95</span>
-          <span><span class="vq-q vq-q--mid">partial</span> aa 40–70 · nt 70–85 · cov 40–70</span>
-          <span><span class="vq-q vq-q--lo">weak</span> aa &lt;40 · nt &lt;70 · cov &lt;40</span>
+          <span>Match:</span>
+          <span><span class="vq-q vq-q--hi">high</span> ≥90% aa · ≥95% nt</span>
+          <span><span class="vq-q vq-q--ok">good</span> 70–90% aa</span>
+          <span><span class="vq-q vq-q--mid">partial</span> 40–70% aa</span>
+          <span><span class="vq-q vq-q--lo">weak</span> &lt;40% aa</span>
+          ${hasEve ? '<span><span class="vq-badge vq-badge--eve">EVE</span> <span class="vq-badge vq-badge--eve-partial">EVE-partial</span> host hit</span>' : ''}
         </div>
       </div>
     </div>`;
@@ -85,7 +116,7 @@ function _initViromeTab(report, mountId) {
       <div class="vq-chart-card__head">
         <div>
           <div class="vq-chart-card__title">Viral Family Distribution</div>
-          <div class="vq-chart-card__sub" id="stats-tax-sub">across confirmed sequences</div>
+          <div class="vq-chart-card__sub" id="stats-tax-sub">confirmed contigs</div>
         </div>
         <div class="vq-toggle" role="tablist" aria-label="Taxonomy rank">
           <button class="vq-toggle__btn active" type="button" data-rank="family">Family</button>
@@ -93,9 +124,9 @@ function _initViromeTab(report, mountId) {
         </div>
       </div>
       <div class="vq-chart-card__body">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:center">
-          <div id="stats-tax-svg" style="display:flex;justify-content:center;align-items:center"></div>
-          <div id="stats-tax-legend" class="vq-chart-legend"></div>
+        <div class="vq-tax-split">
+          <div id="stats-tax-svg" style="display:flex;justify-content:center;align-items:center;min-width:0"></div>
+          <div id="stats-tax-legend" class="vq-chart-legend" style="min-width:0"></div>
         </div>
       </div>
     </div>
@@ -103,7 +134,7 @@ function _initViromeTab(report, mountId) {
       <div class="vq-chart-card__head">
         <div>
           <div class="vq-chart-card__title">Genome Types</div>
-          <div class="vq-chart-card__sub" id="stats-genome-sub">sequences per genome composition</div>
+          <div class="vq-chart-card__sub" id="stats-genome-sub">genome composition</div>
         </div>
       </div>
       <div class="vq-chart-card__body">
@@ -114,7 +145,7 @@ function _initViromeTab(report, mountId) {
       <div class="vq-chart-card__head">
         <div>
           <div class="vq-chart-card__title" id="stats-nrclass-title">NR Classification</div>
-          <div class="vq-chart-card__sub" id="stats-nrclass-sub">virus · phage breakdown</div>
+          <div class="vq-chart-card__sub" id="stats-nrclass-sub">virus · phage</div>
         </div>
       </div>
       <div class="vq-chart-card__body" style="justify-content:flex-start">
@@ -127,7 +158,7 @@ function _initViromeTab(report, mountId) {
       <div class="vq-chart-card__head">
         <div>
           <div class="vq-chart-card__title">Identity × Coverage</div>
-          <div class="vq-chart-card__sub" id="stats-scatter-sub">best hit per sequence · click a point to open it</div>
+          <div class="vq-chart-card__sub" id="stats-scatter-sub">best hit per contig</div>
         </div>
         ${hasBlastn ? `
         <div class="vq-toggle" id="stats-scatter-toggle" role="tablist" aria-label="Search">
@@ -144,7 +175,7 @@ function _initViromeTab(report, mountId) {
         <div class="vq-chart-card__head">
           <div>
             <div class="vq-chart-card__title">Novelty Profile</div>
-            <div class="vq-chart-card__sub" id="stats-novelty-sub">contigs per novelty tier</div>
+            <div class="vq-chart-card__sub" id="stats-novelty-sub">per tier</div>
           </div>
         </div>
         <div class="vq-chart-card__body">
@@ -183,7 +214,7 @@ function _initViromeTab(report, mountId) {
       <div class="vq-chart-card__head">
         <div>
           <div class="vq-chart-card__title">Viral Length Distribution</div>
-          <div class="vq-chart-card__sub" id="stats-length-sub">viral sequences</div>
+          <div class="vq-chart-card__sub" id="stats-length-sub">contig lengths</div>
         </div>
       </div>
       <div class="vq-chart-card__body">
@@ -195,7 +226,7 @@ function _initViromeTab(report, mountId) {
       <div class="vq-chart-card__head">
         <div>
           <div class="vq-chart-card__title">Top Domains</div>
-          <div class="vq-chart-card__sub" id="stats-domains-sub">sequences carrying each model</div>
+          <div class="vq-chart-card__sub" id="stats-domains-sub">HMM models</div>
         </div>
         <div class="vq-toggle" id="stats-domains-toggle" role="tablist" aria-label="HMM database">
           ${domainDbs.map((db, i) => `
@@ -210,53 +241,38 @@ function _initViromeTab(report, mountId) {
 
   el.innerHTML = `
     <div class="vq-stats-page">
-      ${_noveltyGuide(novelty)}
-      <div class="vq-stats-row vq-stats-row--top">
-        ${_chip('Viral Sequences', _fmtNum(viral.length), 'success', 'confirmed contigs')}
-        ${_chip('Species', _fmtNum(viruses.filter(v => !v.noHit).length), 'accent', 'distinct best-hit species')}
-        ${_chip('Families', _fmtNum(families.size), '', 'with resolved taxonomy')}
-        ${_chip('Known Viruses', _fmtNum(known), 'success',
-                'species with ≥1 viral-known contig')}
-        ${_chip('Putative Novel', _fmtNum(putativeNovel), 'accent',
-                'novel species · divergent · highly divergent')}
-      </div>
+      ${scopeBar}
+      <div class="vq-stats-row vq-stats-row--top" id="virome-kpi-row"></div>
+      <div id="virome-comp-strip-wrap"></div>
+      <div id="virome-novguide-wrap"></div>
 
-      ${_group('Viruses', 'one row per species of the best BLASTx hit · novelty tiers from the heuristic score', table)}
-      ${_group('Taxonomy', 'what kinds of viruses were found', taxonomy)}
-      ${_group('Similarity to known viruses', 'how close each sequence is to its best reference', similarity)}
-      ${_group('Sequences & proteins', 'contig sizes and protein domains',
+      ${_group('Viruses', 'per-contig hits & novelty', table)}
+      ${_group('Taxonomy', 'family, genome & host class', taxonomy)}
+      ${_group('Similarity', 'reference identity & novelty', similarity)}
+      ${_group('Sequences & proteins', 'lengths & HMM domains',
                sequences, 1 + (domainDbs.length ? 2 : 0))}
     </div>`;
 
-  // ── Detected viruses table (search + class filter + sorting) ──
-  const contigs    = _contigRows(viral);
-  const tableState = { q: '', status: 'all', sort: 'novRank', dir: 1 };
+  // ── Detected viruses table (search + novelty/EVE filter + sorting) ──
+  const tableState = { q: '', status: 'all', eve: 'all', sort: 'novRank', dir: 1 };
   const drawTable = () => _renderVirusTable(contigs, tableState);
   document.getElementById('stats-viruses-search')?.addEventListener('input', e => {
     tableState.q = e.target.value.trim().toLowerCase(); drawTable();
   });
   document.getElementById('stats-viruses-novelty')?.addEventListener('change', e => {
-    tableState.status = e.target.value; drawTable();
-  });
-  const guide = document.getElementById('vq-novguide');
-  guide?.addEventListener('toggle', () => {
-    try { localStorage.setItem('vq-nov-guide', guide.open ? 'open' : 'closed'); } catch (e) { /* storage off */ }
-  });
-  guide?.querySelectorAll('[data-nov-card]').forEach(card => card.addEventListener('click', () => {
-    const tier = card.dataset.novCard;
-    const sel  = document.getElementById('stats-viruses-novelty');
-    tableState.status = tableState.status === tier ? 'all' : tier;   // second click clears
-    if (sel) sel.value = tableState.status;
-    guide.querySelectorAll('[data-nov-card]').forEach(c =>
+    tableState.status = e.target.value;
+    document.querySelectorAll('#vq-novguide-box [data-nov-card]').forEach(c =>
       c.classList.toggle('active', c.dataset.novCard === tableState.status));
     drawTable();
-    document.getElementById('stats-viruses-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }));
+  });
+  document.getElementById('stats-viruses-eve')?.addEventListener('change', e => {
+    tableState.eve = e.target.value; drawTable();
+  });
   document.getElementById('stats-viruses-table')?.addEventListener('click', e => {
     const th = e.target.closest('th[data-sort]');
     if (th) {
       const key = th.dataset.sort;
-      const ascFirst = ['contig', 'sample', 'species', 'novRank', 'family', 'genome', 'bxAcc', 'bnAcc'];
+      const ascFirst = ['contig', 'sample', 'species', 'novRank', 'eveRank', 'family', 'genome', 'bxAcc', 'bnAcc'];
       tableState.dir = tableState.sort === key ? -tableState.dir : (ascFirst.includes(key) ? 1 : -1);
       tableState.sort = key;
       drawTable();
@@ -272,11 +288,10 @@ function _initViromeTab(report, mountId) {
       : (samples[0] || (report.meta?.input_file?.name || 'viralquest').replace(/\.[^.]+$/, ''));
     VQ.downloadText(_virusTableCsv(contigs, tableState), `${base}_viral_contigs.csv`);
   });
-  drawTable();
 
   // ── Taxonomy donut ──
   let currentRank = 'family';
-  const renderTax = () => _renderTaxDonut(seqs, currentRank);
+  const renderTax = () => _renderTaxDonut(curSeqs, currentRank);
   document.querySelectorAll('#stats-tax-card [data-rank]').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('#stats-tax-card [data-rank]').forEach(b =>
@@ -292,16 +307,16 @@ function _initViromeTab(report, mountId) {
   scatterBtns.forEach(btn => btn.addEventListener('click', () => {
     scatterBtns.forEach(b => b.classList.toggle('active', b === btn));
     scatterSrc = btn.dataset.scatter;
-    _renderSimilarityScatter(viral, scatterSrc);
+    _renderSimilarityScatter(curViral, scatterSrc);
   }));
 
   // ── BLAST histograms: each card has its own Identity / Coverage toggle ──
   const blastMetric = { x: 'identity', n: 'identity' };
   const blastCards = {
     x: { toggle: 'blast-toggle-x', title: 'stats-blastx-title', label: 'BLASTx',
-         draw: m => _renderIdentityHistogram(seqs, m) },
+         draw: m => _renderIdentityHistogram(curSeqs, m) },
     n: { toggle: 'blast-toggle-n', title: 'stats-blastn-title', label: 'BLASTn',
-         draw: m => _renderBLAstnHistogram(seqs, m) },
+         draw: m => _renderBLAstnHistogram(curSeqs, m) },
   };
   const drawBlast = () => {
     blastCards.x.draw(blastMetric.x);
@@ -325,22 +340,161 @@ function _initViromeTab(report, mountId) {
   domainBtns.forEach(btn => btn.addEventListener('click', () => {
     domainBtns.forEach(b => b.classList.toggle('active', b === btn));
     domainDb = btn.dataset.domainDb;
-    _renderTopDomains(seqs, domainDb);
+    _renderTopDomains(curSeqs, domainDb);
   }));
 
   // Fixed-height charts first; the scatter and length histogram then fill
   // the row height their neighbours set.
   const draw = () => {
     renderTax();
-    _renderGenomeTypes(viral);
-    _renderNRClassification(seqs);
+    _renderGenomeTypes(curViral);
+    _renderNRClassification(curSeqs);
     drawBlast();
-    _renderNoveltyProfile(viral);
-    if (domainDb) _renderTopDomains(seqs, domainDb);
-    _renderSimilarityScatter(viral, scatterSrc);
-    _renderLengthHistogram(seqs);
+    _renderNoveltyProfile(curViral);
+    if (domainDb) _renderTopDomains(curSeqs, domainDb);
+    _renderSimilarityScatter(curViral, scatterSrc);
+    _renderLengthHistogram(curSeqs);
   };
-  draw();
+
+  function _inScope(s) {
+    if (eveScope === 'exogenous')   return _eveStatus(s) === 'exogenous';
+    if (eveScope === 'no-full-eve') return _eveStatus(s) !== 'EVE';
+    if (eveScope === 'eve')         return _eveStatus(s) !== 'exogenous';
+    return true;
+  }
+
+  function applyScope() {
+    curSeqs  = allSeqs.filter(_inScope);
+    curViral = allViral.filter(_inScope);
+    const viruses  = _virusRows(curViral);
+    const families = new Set(curViral.map(s => s.taxonomy?.family).filter(Boolean));
+    const known    = viruses.filter(v => !v.noHit && v.known > 0).length;
+    const novelty    = Object.fromEntries(_NOV_ORDER.map(t => [t, 0]));
+    const novEve     = Object.fromEntries(_NOV_ORDER.map(t => [t, 0]));
+    curViral.forEach(s => {
+      const t = _seqNovelty(s).tier;
+      novelty[t]++;
+      if (_eveStatus(s) !== 'exogenous') novEve[t]++;
+    });
+
+    const curFullEve = curViral.filter(s => _eveStatus(s) === 'EVE').length;
+    const curPartEve = curViral.filter(s => _eveStatus(s) === 'EVE-partial').length;
+    const curAnyEve  = curFullEve + curPartEve;
+
+    const allNovel     = _NOVEL_TIERS.reduce((a, t) => a + novelty[t], 0);
+    const novelFullEve = (hasEve && eveScope === 'all')
+      ? curViral.filter(s => _NOVEL_TIERS.includes(_seqNovelty(s).tier) && _eveStatus(s) === 'EVE').length
+      : 0;
+    const putativeNovel = allNovel - novelFullEve;
+
+    const viralSub = !hasEve ? 'confirmed contigs'
+      : eveScope === 'exogenous' ? `exogenous only · ${_fmtNum(nAnyEve)} EVE hidden`
+      : eveScope === 'no-full-eve' ? `${_fmtNum(nExo)} exogenous · ${_fmtNum(nPartEve)} partial · ${_fmtNum(nFullEve)} EVE hidden`
+      : eveScope === 'eve' ? `${_fmtNum(nFullEve)} EVE · ${_fmtNum(nPartEve)} EVE-partial`
+      : `${_fmtNum(nExo)} exogenous · ${_fmtNum(nFullEve)} EVE${nPartEve ? ` · ${_fmtNum(nPartEve)} partial` : ''}`;
+    const novelSub = 'novel species · divergent · highly divergent' +
+      (novelFullEve ? ` · ${novelFullEve} EVE excluded` : '');
+
+    // Novelty guide (rebuilt so counts reflect the active origin scope)
+    const guideWrap = document.getElementById('virome-novguide-wrap');
+    if (guideWrap) {
+      guideWrap.innerHTML = _noveltyGuide(novelty, novEve);
+      const guideBox = document.getElementById('vq-novguide-box');
+      const guideDet = document.getElementById('vq-novguide');
+      guideDet?.addEventListener('toggle', () => {
+        try { localStorage.setItem('vq-nov-guide', guideDet.open ? 'open' : 'closed'); } catch (e) { /* storage off */ }
+      });
+      guideBox?.querySelectorAll('[data-nov-card]').forEach(card => {
+        card.classList.toggle('active', card.dataset.novCard === tableState.status);
+        card.addEventListener('click', () => {
+          const tier = card.dataset.novCard;
+          const sel  = document.getElementById('stats-viruses-novelty');
+          tableState.status = tableState.status === tier ? 'all' : tier;   // second click clears
+          if (sel) sel.value = tableState.status;
+          guideBox.querySelectorAll('[data-nov-card]').forEach(c =>
+            c.classList.toggle('active', c.dataset.novCard === tableState.status));
+          drawTable();
+          document.getElementById('stats-viruses-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    }
+
+    // KPI row
+    const kpiRow = document.getElementById('virome-kpi-row');
+    if (kpiRow) {
+      const eveChipSub = eveScope === 'exogenous'
+        ? `${_fmtNum(nAnyEve)} hidden by filter`
+        : eveScope === 'no-full-eve'
+          ? `${_fmtNum(curPartEve)} EVE-partial · ${_fmtNum(nFullEve)} EVE hidden`
+          : `${_fmtNum(curFullEve)} EVE · ${_fmtNum(curPartEve)} EVE-partial`;
+      kpiRow.innerHTML = `
+        ${_chip('Viral Sequences', _fmtNum(curViral.length), 'success', viralSub)}
+        ${_chip('Species', _fmtNum(viruses.filter(v => !v.noHit).length), 'accent', 'distinct best-hit species')}
+        ${_chip('Families', _fmtNum(families.size), '', 'with resolved taxonomy')}
+        ${_chip('Known Viruses', _fmtNum(known), 'success',
+                'species with ≥1 known or variant contig')}
+        ${_chip('Putative Novel', _fmtNum(putativeNovel), 'accent', novelSub)}
+        ${hasEve ? _chip('EVEs Flagged', _fmtNum(curAnyEve), 'eve', eveChipSub) : ''}`;
+    }
+
+    // Proportional Virome Novelty Composition Strip
+    const stripWrap = document.getElementById('virome-comp-strip-wrap');
+    if (stripWrap) {
+      const tot = curViral.length || 1;
+      const segs = _NOV_ORDER.filter(t => novelty[t] > 0).map(t => ({
+        t, label: _NOV_LABEL[t], n: novelty[t], pct: (novelty[t] / tot) * 100, color: _NOV_COLOR[t],
+      }));
+      stripWrap.innerHTML = curViral.length ? `
+        <div class="vq-comp-strip">
+          <div class="vq-comp-strip__head">
+            <span class="vq-comp-strip__title">Virome Novelty Composition</span>
+            <span>${_fmtNum(curViral.length)} contigs · ${hasEve ? _fmtNum(curAnyEve) + ' EVE flagged' : 'all exogenous'}</span>
+          </div>
+          <div class="vq-comp-strip__bar">
+            ${segs.map(g => `<div class="vq-comp-strip__seg" data-strip-tier="${g.t}" style="flex:${g.n} 1 0;background:${g.color}" title="${esc(g.label)}: ${g.n} (${g.pct.toFixed(1)}%) — click to filter"></div>`).join('')}
+          </div>
+          <div class="vq-comp-strip__legend">
+            ${segs.map(g => `<span class="vq-comp-strip__item"><span class="vq-comp-strip__dot" style="background:${g.color}"></span>${esc(g.label)} <strong>${g.n}</strong> (${g.pct.toFixed(0)}%)</span>`).join('')}
+          </div>
+        </div>` : '';
+      stripWrap.querySelectorAll('[data-strip-tier]').forEach(seg => seg.addEventListener('click', () => {
+        const tier = seg.dataset.stripTier;
+        tableState.status = tableState.status === tier ? 'all' : tier;
+        const sel = document.getElementById('stats-viruses-novelty');
+        if (sel) sel.value = tableState.status;
+        document.querySelectorAll('#vq-novguide-box [data-nov-card]').forEach(c =>
+          c.classList.toggle('active', c.dataset.novCard === tableState.status));
+        drawTable();
+        document.getElementById('stats-viruses-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }));
+    }
+
+    // Refresh table rows & dropdowns
+    contigs = _contigRows(curViral);
+    const novSel = document.getElementById('stats-viruses-novelty');
+    if (novSel) novSel.dataset.built = '';
+    const eveSel = document.getElementById('stats-viruses-eve');
+    if (eveSel) eveSel.dataset.built = '';
+    if (tableState.status !== 'all' && !contigs.some(r => r.nov === tableState.status)) tableState.status = 'all';
+    if (tableState.eve !== 'all' && !contigs.some(r => r.eve === tableState.eve)) tableState.eve = 'all';
+
+    drawTable();
+    draw();
+  }
+
+  document.querySelectorAll('#virome-eve-toggle [data-eve-scope]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.eveScope;
+      if (next === eveScope) return;
+      eveScope = next;
+      _lastEveScope = next;
+      document.querySelectorAll('#virome-eve-toggle [data-eve-scope]').forEach(b =>
+        b.classList.toggle('active', b === btn));
+      applyScope();
+    });
+  });
+
+  applyScope();
   _redrawOnResize(el, draw);
 }
 
@@ -348,20 +502,33 @@ function _initViromeTab(report, mountId) {
 //  Virome helpers — per-contig classes, per-species rows, genome types, scatter
 // ────────────────────────────────────────────────────────────────────────
 
-// Per-contig classes are the heuristic scorer's (score_heuristic._classify):
-// the same classes the Sequence Viewer, the LLM prompt and the stats use.
-// "Known" = >=90% identity AND >=70% query coverage to the best BLASTx hit
-// (aa) or to the best *viral* BLASTn hit (nt); "non-viral" = no viral evidence,
-// or a dominant non-viral BLASTn hit (likely host / contaminant).
+// Per-contig general classification is binary (score_heuristic._classify):
+// "viral" or "non-viral". Legacy "viral-known" / "viral-unknown" values from
+// older JSON reports normalize cleanly to "viral"; novelty granularity lives in
+// the orthogonal novelty tiers (_NOV_ORDER), and host-genome integration lives
+// in the orthogonal EVE status (_eveStatus).
 const _KNOWN_ID  = 90;
 const _KNOWN_COV = 70;
 const _CLASS_LABEL = {
-  'viral-known':   'Known',
-  'viral-unknown': 'Unknown',
-  'non-viral':     'Non-viral',
+  'viral':     'Viral',
+  'non-viral': 'Non-viral',
 };
 // Viral-subject matcher — mirrors score_heuristic._VIRAL_RE.
 const _VIRAL_RE = /vir(?:us|al|idae|ales|inae|oid|ion|aceae)|phage|bacteriophage/i;
+
+/* Orthogonal EVE object & status of one contig: 'EVE' | 'EVE-partial' | 'exogenous'.
+   Reads the serialized `eve_result` field (and falls back to `eve` if present). */
+function _eveObj(s) {
+  const ev = s?.eve_result || s?.eve || null;
+  if (!ev) return null;
+  if (ev.status === 'EVE' || ev.status === 'EVE-partial') return ev;
+  return null;
+}
+
+function _eveStatus(s) {
+  const ev = _eveObj(s);
+  return ev ? ev.status : 'exogenous';
+}
 
 /* Best BLASTx hit of a sequence: NR first, RefSeq as fallback (= best_blastx). */
 function _bestBlastx(s) {
@@ -379,16 +546,13 @@ function _bestViralBlastn(s) {
   return hits.length ? hits.reduce((a, h) => ((h.bit_score ?? 0) > (a.bit_score ?? 0) ? h : a)) : null;
 }
 
-/* Class of one contig. Reports from versions without the heuristic scorer get
-   the same rule recomputed here (minus its host / contaminant check). */
+/* General classification of one contig ('viral' | 'non-viral'). Normalizes
+   legacy 'viral-known' / 'viral-unknown' to 'viral'. */
 function _seqClass(s) {
   const c = s.heuristic_output?.classification;
-  if (_CLASS_LABEL[c]) return c;
-  const bn = _bestViralBlastn(s);
-  if (bn && bn.pident >= _KNOWN_ID && (bn.qcovhsp ?? 0) >= _KNOWN_COV) return 'viral-known';
-  const bx = _bestBlastx(s);
-  if (bx && bx.pct_identity >= _KNOWN_ID && (bx.query_coverage ?? 0) >= _KNOWN_COV) return 'viral-known';
-  return 'viral-unknown';
+  if (c === 'viral' || c === 'viral-known' || c === 'viral-unknown') return 'viral';
+  if (c === 'non-viral') return 'non-viral';
+  return s.is_viral === false ? 'non-viral' : 'viral';
 }
 
 // Novelty tiers (score_heuristic._novelty): closest → farthest from known viruses.
@@ -446,45 +610,74 @@ const _NOV_FLAGS = {
   'hmm-only':     'no BLAST hit; viral HMM domains only',
 };
 
-/* Collapsible guide at the top of the Virome tab: one card per tier with its
-   meaning, its rule and the count; clicking a card filters the table. */
-function _noveltyGuide(counts) {
+const _NOV_SHORT_RULE = {
+  'known':            '≥95% nt (≥70% cov)',
+  'variant':          '≥85% nt · ≥90% aa',
+  'novel-species':    '70–90% aa',
+  'divergent':        '40–70% aa',
+  'highly-divergent': '<40% aa · HMM',
+  'non-viral':        'Host / FP',
+};
+
+/* Compact novelty strip: 6 scannable filter cards with concise thresholds;
+   full methodology and flag definitions sit in a prominent collapsed disclosure
+   (always closed by default — opens only on click). */
+function _noveltyGuide(counts, eveCounts) {
   const esc = VQ.esc;
-  let open = true;
-  try { open = localStorage.getItem('vq-nov-guide') !== 'closed'; } catch (e) { /* storage off */ }
   const cards = _NOV_ORDER.map(t => {
     const info = _NOV_INFO[t];
+    const nEv  = eveCounts ? (eveCounts[t] || 0) : 0;
+    const tip  = counts[t]
+      ? `${_NOV_LABEL[t]}: ${info.meaning} (${info.rule.join('; ')}) — click to filter table`
+      : 'No contigs in this tier';
     return `
       <button class="vq-novcard vq-novcard--${t}" type="button" data-nov-card="${t}"
-              ${counts[t] ? '' : 'disabled'} title="${counts[t] ? 'Show these contigs in the table' : 'No contig in this tier'}">
+              ${counts[t] ? '' : 'disabled'} title="${esc(tip)}">
         <span class="vq-novcard__top">
           <span class="vq-nov vq-nov--${t}">${esc(_NOV_LABEL[t])}</span>
           <span class="vq-novcard__n">${_fmtNum(counts[t] || 0)}</span>
         </span>
-        <span class="vq-novcard__meaning">${esc(info.meaning)}</span>
-        <span class="vq-novcard__rule">${info.rule.map(r => `<span>${esc(r)}</span>`).join('')}</span>
+        <span class="vq-novcard__meta">
+          <span class="vq-novcard__short">${esc(_NOV_SHORT_RULE[t] || '')}</span>
+          ${nEv ? `<span class="vq-badge vq-badge--eve vq-novcard__eve" title="${nEv} host-integrated EVE contig${nEv !== 1 ? 's' : ''}">${_fmtNum(nEv)} EVE</span>` : ''}
+        </span>
       </button>`;
   }).join('');
   const flags = Object.entries(_NOV_FLAGS)
     .map(([f, d]) => `<span><span class="vq-nov__flag">${esc(f)}</span> ${esc(d)}</span>`).join('');
+  const rulesList = _NOV_ORDER.map(t => `
+    <div class="vq-novguide__rule-row">
+      <span class="vq-nov vq-nov--${t}">${esc(_NOV_LABEL[t])}</span>
+      <span>${esc(_NOV_INFO[t].meaning)} — <em>${esc(_NOV_INFO[t].rule.join(' · '))}</em></span>
+    </div>`).join('');
   return `
-    <details class="vq-novguide" id="vq-novguide"${open ? ' open' : ''}>
-      <summary>
+    <div class="vq-novguide" id="vq-novguide-box">
+      <div class="vq-novguide__bar">
         <span class="vq-novguide__title">Novelty tiers</span>
-        <span class="vq-novguide__sub">estimated distance of each contig from known viruses · click a card to filter the table</span>
-        <span class="vq-novguide__badge" title="Tiers are a suggested classification, not a taxonomic assignment">Recommendation · estimate</span>
-      </summary>
-      <div class="vq-novguide__grid">${cards}</div>
-      <div class="vq-novguide__foot">
-        <div class="vq-novguide__flags"><strong>Flags</strong>${flags}</div>
-        <div class="vq-novguide__note"><strong>These tiers are a classification recommendation, not a taxonomic
-          assignment.</strong> Each one is an estimate from the contig's single best hit, using generic identity
-          cut-offs: rules are checked in the order shown and the first one met wins. Real species and genus
-          boundaries differ between virus families, and contigs of one virus (e.g. polymerase vs. structural
-          genes) can land in different tiers — confirm novelty with phylogeny and the family's demarcation
-          criteria before reporting it.</div>
+        <span class="vq-novguide__sub">click a tier to filter</span>
+        <span class="vq-novguide__badge" title="Heuristic estimate — confirm with phylogeny">Estimate</span>
       </div>
-    </details>`;
+      <div class="vq-novguide__grid">${cards}</div>
+      <details class="vq-novguide__details" id="vq-novguide">
+        <summary class="vq-novguide__summary">
+          <svg class="vq-novguide__icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+          </svg>
+          <span class="vq-novguide__sum-title">Criteria &amp; flags</span>
+          <span class="vq-novguide__sum-hint">click to view tier thresholds and qualifier flags</span>
+          <svg class="vq-novguide__chev" width="13" height="13" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </summary>
+        <div class="vq-novguide__foot">
+          <div class="vq-novguide__rules">${rulesList}</div>
+          <div class="vq-novguide__flags"><strong>Flags</strong>${flags}</div>
+          <div class="vq-novguide__note">Heuristic estimate from each contig's top hit (first matching rule wins). Confirm species/genus boundaries with phylogeny and family demarcation criteria.</div>
+        </div>
+      </details>
+    </div>`;
 }
 
 /* Novelty of one contig: the heuristic's, or recomputed with the same rule for
@@ -501,12 +694,13 @@ function _seqNovelty(s) {
   if (aa != null && aa >= 90) return { tier: 'variant', flags: aaCov >= 70 ? [] : ['low-coverage'] };
   if (aa == null && nt == null) return { tier: 'highly-divergent', flags: ['hmm-only'] };
   if (aa == null) {
-    const flags = ['nt-only'].concat(nt >= 85 ? ['low-coverage'] : []);
+    const flags = ['nt-only'].concat(ntCov >= 70 ? [] : ['low-coverage']);
     return { tier: nt >= 70 ? 'novel-species' : 'divergent', flags };
   }
-  if (aa >= 70) return { tier: 'novel-species', flags: [] };
-  if (aa >= 40) return { tier: 'divergent', flags: [] };
-  return { tier: 'highly-divergent', flags: [] };
+  const aaFlags = aaCov >= 70 ? [] : ['low-coverage'];
+  if (aa >= 70) return { tier: 'novel-species', flags: aaFlags };
+  if (aa >= 40) return { tier: 'divergent', flags: aaFlags };
+  return { tier: 'highly-divergent', flags: aaFlags };
 }
 
 /* Species of a hit: parsed `species`, else the bracketed organism in the title. */
@@ -540,7 +734,8 @@ function _virusRows(viral) {
     const hit = _bestBlastx(s);
     const key = hit ? _hitSpecies(hit) : _NO_BLASTX;
     if (!groups.has(key)) groups.set(key, { species: key, noHit: !hit, known: 0 });
-    if (_seqClass(s) === 'viral-known') groups.get(key).known++;
+    const tier = _seqNovelty(s).tier;
+    if (tier === 'known' || tier === 'variant') groups.get(key).known++;
   });
   return [...groups.values()];
 }
@@ -552,12 +747,15 @@ function _nucleotideUrl(acc) {
 }
 
 /* One row per viral contig: best BLASTx (NR first, RefSeq fallback) and best
-   BLASTn hit by bit score, novelty tier and taxonomy. */
+   BLASTn hit by bit score, novelty tier, orthogonal EVE origin and taxonomy. */
 function _contigRows(viral) {
   return viral.map(s => {
     const bx  = _bestBlastx(s);
     const bn  = _bestBlastn(s);
     const nov = _seqNovelty(s);
+    const ev  = _eveObj(s);
+    const eve = ev ? ev.status : 'exogenous';
+    const eveHit = ev?.best_hit || (ev?.hits && ev.hits[0]) || null;
     return {
       seqId:    s.id,                              // multi-sample report: the gid
       contig:   s._orig_id || s.id,
@@ -567,6 +765,11 @@ function _contigRows(viral) {
       nov:      nov.tier,
       flags:    nov.flags,
       novRank:  _NOV_ORDER.indexOf(nov.tier),
+      eve,
+      eveRank:  eve === 'EVE' ? 0 : eve === 'EVE-partial' ? 1 : 2,
+      eveHost:  ev ? (ev.host_contig || eveHit?.host_contig || eveHit?.sseqid || '') : '',
+      eveId:    ev ? (ev.best_identity ?? eveHit?.pident ?? null) : null,
+      eveCov:   ev ? (ev.merged_query_coverage ?? null) : null,
       family:   s.taxonomy?.family || '',
       genome:   s.taxonomy?.genome || '',
       length:   s.length || 0,
@@ -615,10 +818,25 @@ function _noveltyPill(r) {
     (r.flags.length ? `<span class="vq-vt-flags">${r.flags.map(VQ.esc).join(' · ')}</span>` : '');
 }
 
+function _evePill(r) {
+  const esc = VQ.esc;
+  if (r.eve === 'EVE' || r.eve === 'EVE-partial') {
+    const cls = r.eve === 'EVE' ? 'vq-badge--eve' : 'vq-badge--eve-partial';
+    const parts = [];
+    if (r.eveHost) parts.push(`host: ${r.eveHost}`);
+    if (r.eveId != null) parts.push(`${Number(r.eveId).toFixed(1)}% id`);
+    if (r.eveCov != null) parts.push(`${Number(r.eveCov).toFixed(1)}% merged cov`);
+    const tip = parts.length ? `Host genome match · ${parts.join(' · ')}` : 'Host genome EVE alignment';
+    return `<span class="vq-badge ${cls}" title="${esc(tip)}">${esc(r.eve)}</span>`;
+  }
+  return '<span class="vq-vt-exo">Exogenous</span>';
+}
+
 function _filteredContigs(rows, st) {
   let view = rows.filter(r =>
     (st.status === 'all' || r.nov === st.status) &&
-    (!st.q || `${r.contig} ${r.sample} ${r.species} ${r.family} ${r.genome} ${r.bxAcc} ${r.bnAcc}`
+    (!st.eve || st.eve === 'all' || r.eve === st.eve) &&
+    (!st.q || `${r.contig} ${r.sample} ${r.species} ${r.family} ${r.genome} ${r.bxAcc} ${r.bnAcc} ${r.eve} ${r.eveHost}`
       .toLowerCase().includes(st.q)));
   const key = st.sort;
   return view.sort((a, b) => {
@@ -641,21 +859,38 @@ function _renderVirusTable(rows, st) {
   if (!wrap) return;
   const esc = VQ.esc;
 
+  const hasEve = rows.some(r => r.eve !== 'exogenous');
+
   const sel = document.getElementById('stats-viruses-novelty');
   if (sel && !sel.dataset.built) {
     const n = t => rows.filter(r => r.nov === t).length;
     sel.innerHTML = `<option value="all">All novelty tiers · ${rows.length}</option>` +
       _NOV_ORDER.filter(t => n(t)).map(t =>
         `<option value="${t}">${_NOV_LABEL[t]} · ${n(t)}</option>`).join('');
+    sel.value = st.status || 'all';
     sel.dataset.built = '1';
+  }
+
+  const eveSel = document.getElementById('stats-viruses-eve');
+  if (eveSel) {
+    eveSel.style.display = hasEve ? '' : 'none';
+    if (hasEve && !eveSel.dataset.built) {
+      const nE = rows.filter(r => r.eve === 'EVE').length;
+      const nP = rows.filter(r => r.eve === 'EVE-partial').length;
+      const nX = rows.filter(r => r.eve === 'exogenous').length;
+      eveSel.innerHTML = `<option value="all">All origins · ${rows.length}</option>` +
+        (nX ? `<option value="exogenous">Exogenous · ${nX}</option>` : '') +
+        (nE ? `<option value="EVE">EVE · ${nE}</option>` : '') +
+        (nP ? `<option value="EVE-partial">EVE-partial · ${nP}</option>` : '');
+      eveSel.value = st.eve || 'all';
+      eveSel.dataset.built = '1';
+    }
   }
 
   const view = _filteredContigs(rows, st);
   const sub = document.getElementById('stats-viruses-sub');
   if (sub) sub.textContent =
-    `${view.length === rows.length ? rows.length : `${view.length} of ${rows.length}`} viral contigs · ` +
-    `best BLASTx and BLASTn hit per contig · colour = quality of the match (hover for the criterion) · ` +
-    `click a row to open the contig`;
+    `${view.length === rows.length ? rows.length : `${view.length} of ${rows.length}`} contigs · click a row to inspect`;
 
   if (!rows.length) {
     wrap.innerHTML = '<div class="vq-empty" style="padding:24px;font-size:12px">No viral sequences.</div>';
@@ -677,6 +912,7 @@ function _renderVirusTable(rows, st) {
         ${multi ? th('sample', 'Sample') : ''}
         ${th('species', 'Species')}
         ${th('novRank', 'Novelty')}
+        ${hasEve ? th('eveRank', 'Origin / EVE') : ''}
         ${th('family',  'Family')}
         ${th('genome',  'Genome')}
         ${th('length',  'Length (bp)', 'vq-vt-num')}
@@ -689,13 +925,14 @@ function _renderVirusTable(rows, st) {
       </tr></thead>
       <tbody>
         ${view.map(r => `
-          <tr data-seq="${esc(r.seqId)}" title="Open ${esc(r.contig)} in the Sequence Viewer">
-            <td class="vq-td--mono vq-vt-contig">${esc(r.contig)}</td>
-            ${multi ? `<td>${esc(r.sample)}</td>` : ''}
-            <td class="vq-vt-species">${r.noHit
-              ? `<span class="vq-vt-na">${_NO_BLASTX}</span><span class="vq-vt-note">viral evidence from HMM / BLASTn only</span>`
+          <tr data-seq="${esc(r.seqId)}"${r.eve !== 'exogenous' ? ` class="vq-vt-row--${r.eve === 'EVE' ? 'eve' : 'eve-partial'}"` : ''} title="Open ${esc(r.contig)} in the Sequence Viewer">
+            <td class="vq-td--mono vq-vt-contig" title="${esc(r.contig)}">${esc(r.contig)}</td>
+            ${multi ? `<td title="${esc(r.sample)}">${esc(r.sample)}</td>` : ''}
+            <td class="vq-vt-species" title="${esc(r.species || _NO_BLASTX)}">${r.noHit
+              ? `<span class="vq-vt-na">${_NO_BLASTX}</span><span class="vq-vt-note">HMM / BLASTn only</span>`
               : esc(r.species)}</td>
             <td>${_noveltyPill(r)}</td>
+            ${hasEve ? `<td>${_evePill(r)}</td>` : ''}
             <td>${r.family ? esc(r.family) : '<span class="vq-vt-na">—</span>'}</td>
             <td>${r.genome ? esc(r.genome) : '<span class="vq-vt-na">—</span>'}</td>
             <td class="vq-vt-num">${r.length.toLocaleString()}</td>
@@ -713,13 +950,20 @@ function _renderVirusTable(rows, st) {
 /* CSV of the rows currently shown (filter + sort): plain numbers (no %, no
    thousands separators), RFC 4180 quoting, novelty flags joined with ";". */
 function _virusTableCsv(rows, st) {
-  const multi = new Set(rows.map(r => r.sample).filter(Boolean)).size > 1;
+  const multi  = new Set(rows.map(r => r.sample).filter(Boolean)).size > 1;
+  const hasEve = rows.some(r => r.eve !== 'exogenous');
   const cols = [
     ['contig_id',          r => r.contig],
     ...(multi ? [['sample', r => r.sample]] : []),
     ['species',            r => r.species],
     ['novelty',            r => r.nov],
     ['novelty_flags',      r => r.flags.join(';')],
+    ...(hasEve ? [
+      ['eve_status',          r => r.eve],
+      ['eve_host_contig',     r => r.eveHost],
+      ['eve_best_identity',   r => r.eveId],
+      ['eve_merged_coverage', r => r.eveCov],
+    ] : []),
     ['family',             r => r.family],
     ['genome',             r => r.genome],
     ['length_bp',          r => r.length],
@@ -742,25 +986,32 @@ function _virusTableCsv(rows, st) {
   return lines.join('\r\n') + '\r\n';
 }
 
-/* Contigs per novelty tier, closest → farthest, with the qualifier flags. */
+/* Contigs per novelty tier, closest → farthest, with qualifier flags and EVE split. */
 function _renderNoveltyProfile(viral) {
   const wrap = document.getElementById('stats-novelty-svg');
   if (!wrap) return;
   VQ.tooltipHide();
   wrap.innerHTML = '';
 
-  const counts = Object.fromEntries(_NOV_ORDER.map(t => [t, 0]));
-  const flags  = {};
+  const counts    = Object.fromEntries(_NOV_ORDER.map(t => [t, 0]));
+  const eveCounts = Object.fromEntries(_NOV_ORDER.map(t => [t, 0]));
+  const flags     = {};
+  let totalEve    = 0;
   viral.forEach(s => {
     const n = _seqNovelty(s);
     counts[n.tier]++;
+    if (_eveStatus(s) !== 'exogenous') { eveCounts[n.tier]++; totalEve++; }
     n.flags.forEach(f => { flags[f] = (flags[f] || 0) + 1; });
   });
-  const data = _NOV_ORDER.filter(t => counts[t]).map(t => ({ t, n: counts[t] }));
+  const data = _NOV_ORDER.filter(t => counts[t]).map(t => ({
+    t, n: counts[t], eve: eveCounts[t], exo: counts[t] - eveCounts[t],
+  }));
 
   const sub = document.getElementById('stats-novelty-sub');
   const flagText = Object.entries(flags).map(([f, n]) => `${n} ${f}`).join(' · ');
-  if (sub) sub.textContent = `contigs per tier${flagText ? ' · flags: ' + flagText : ''}`;
+  const eveHint  = totalEve ? 'purple = EVE' : '';
+  const parts    = [flagText, eveHint].filter(Boolean);
+  if (sub) sub.textContent = parts.length ? parts.join(' · ') : `${viral.length} contigs`;
 
   if (!data.length) {
     wrap.innerHTML = '<div class="vq-empty" style="padding:24px;font-size:12px">No sequences.</div>';
@@ -787,6 +1038,8 @@ function _renderNoveltyProfile(viral) {
       <div class="vq-tooltip__row">
         <span class="vq-tooltip__key">Contigs</span><span>${d.n.toLocaleString()}</span>
         <span class="vq-tooltip__key">Share</span><span>${_pct(d.n, total)}</span>
+        ${d.eve ? `<span class="vq-tooltip__key">Exogenous</span><span>${d.exo.toLocaleString()}</span>
+                   <span class="vq-tooltip__key">EVE / partial</span><span>${d.eve.toLocaleString()}</span>` : ''}
       </div>`, evt);
     svg.append('text')
       .attr('x', PAD_L - 8).attr('y', y + BAR_H / 2 + 4)
@@ -799,8 +1052,19 @@ function _renderNoveltyProfile(viral) {
     const bw = Math.max(xScale(d.n), 4);
     svg.append('rect')
       .attr('x', PAD_L).attr('y', y).attr('width', bw).attr('height', BAR_H)
-      .attr('rx', BAR_H / 2).attr('fill', _NOV_COLOR[d.t])
+      .attr('rx', BAR_H / 2).attr('fill', d.exo === 0 && d.eve > 0 ? 'var(--vq-eve)' : _NOV_COLOR[d.t])
       .on('mousemove', tip).on('mouseleave', VQ.tooltipHide);
+    if (d.eve > 0 && d.exo > 0) {
+      const eveW = Math.min(bw, Math.max(bw * (d.eve / d.n), 4));
+      svg.append('rect')
+        .attr('x', PAD_L + bw - eveW).attr('y', y).attr('width', eveW).attr('height', BAR_H)
+        .attr('rx', BAR_H / 2).attr('fill', 'var(--vq-eve)')
+        .on('mousemove', tip).on('mouseleave', VQ.tooltipHide);
+      svg.append('line')
+        .attr('x1', PAD_L + bw - eveW).attr('x2', PAD_L + bw - eveW)
+        .attr('y1', y).attr('y2', y + BAR_H)
+        .attr('stroke', 'var(--vq-surface)').attr('stroke-width', 1);
+    }
     svg.append('text')
       .attr('x', PAD_L + bw + 6).attr('y', y + BAR_H / 2 + 4)
       .attr('font-size', 11).attr('font-weight', 600)
@@ -837,7 +1101,7 @@ function _renderGenomeTypes(viral) {
 
   const sub = document.getElementById('stats-genome-sub');
   const resolved = viral.length - (counts.get('Unresolved') || 0);
-  if (sub) sub.textContent = `${resolved} of ${viral.length} sequences with a resolved genome type`;
+  if (sub) sub.textContent = `${resolved} / ${viral.length} resolved`;
 
   if (!data.length) {
     wrap.innerHTML = '<div class="vq-empty" style="padding:24px;font-size:12px">No sequences.</div>';
@@ -901,15 +1165,15 @@ function _renderSimilarityScatter(viral, source) {
     const cov = isX ? h.query_coverage : h.qcovhsp;
     if (id == null || cov == null) return null;
     return {
-      s, id, cov, cls: _seqNovelty(s).tier,
+      s, id, cov, cls: _seqNovelty(s).tier, eve: _eveStatus(s),
       species: isX ? _hitSpecies(h) : (h.stitle || ''),
     };
   }).filter(Boolean);
+  const nEvePts = pts.filter(p => p.eve !== 'exogenous').length;
 
   const sub = document.getElementById('stats-scatter-sub');
   if (sub) sub.textContent =
-    `${pts.length} sequences · best ${isX ? 'BLASTx' : 'BLASTn'} hit · colour = novelty tier · ` +
-    `shaded area = ≥${_KNOWN_ID}% id and ≥${_KNOWN_COV}% cov · click a point to open it`;
+    `${pts.length} hits · ${isX ? 'BLASTx' : 'BLASTn'}${nEvePts ? ' · ◆ EVE' : ''} · click to inspect`;
 
   if (!pts.length) {
     wrap.innerHTML = `<div class="vq-empty" style="padding:24px;font-size:12px">No ${isX ? 'BLASTx' : 'BLASTn'} hits.</div>`;
@@ -966,13 +1230,72 @@ function _renderSimilarityScatter(viral, source) {
     .attr('text-anchor', 'middle').attr('font-size', 9.5).attr('fill', 'var(--vq-c-tick)')
     .text('query coverage (%)');
 
-  // Points — the closest tiers drawn last so they stay visible on top
-  pts.sort((a, b) => _NOV_ORDER.indexOf(b.cls) - _NOV_ORDER.indexOf(a.cls)).forEach(p => {
-    g.append('circle')
-      .attr('cx', x(p.id)).attr('cy', y(p.cov)).attr('r', 4.2)
-      .attr('fill', _NOV_COLOR[p.cls]).attr('fill-opacity', 0.75)
-      .attr('stroke', 'var(--vq-surface)').attr('stroke-width', 1)
-      .style('cursor', 'pointer')
+  // Dynamic marker sizing & overlap handling:
+  // Fewer points → larger, easier-to-click markers; dense plots → compact markers.
+  // Exact/near-exact overlaps receive a deterministic golden-angle micro-spiral
+  // offset so stacked contigs stay individually visible and clickable, and every
+  // marker carries a crisp separating stroke.
+  const nPts    = pts.length;
+  const baseR   = Math.max(2.6, Math.min(6.4, 7.2 - 1.35 * Math.log10(Math.max(nPts, 3))));
+  const baseOp  = nPts > 150 ? 0.64 : nPts > 50 ? 0.74 : 0.84;
+  const strokeW = nPts > 150 ? 1.15 : 1.5;
+
+  const sorted = pts.slice().sort((a, b) => _NOV_ORDER.indexOf(b.cls) - _NOV_ORDER.indexOf(a.cls));
+  const buckets = new Map();
+  sorted.forEach(p => {
+    const key = `${Math.round(p.id * 2)}:${Math.round(p.cov * 2)}`;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(p);
+  });
+  buckets.forEach(group => {
+    const k = group.length;
+    group.forEach((p, idx) => {
+      let dx = 0, dy = 0;
+      if (k > 1 && idx > 0) {
+        const angle = idx * 2.399963229728653;   // golden angle
+        const dist  = Math.min(baseR * 1.15 * Math.sqrt(idx), 11);
+        dx = Math.cos(angle) * dist;
+        dy = Math.sin(angle) * dist;
+      }
+      p._px = Math.max(baseR + 1, Math.min(drawW - baseR - 1, x(p.id) + dx));
+      p._py = Math.max(baseR + 1, Math.min(drawH - baseR - 1, y(p.cov) + dy));
+      p._overlap = k;
+    });
+  });
+
+  // Points — closest tiers drawn last so they stay visible on top; EVEs drawn as diamonds
+  sorted.forEach(p => {
+    const px = p._px, py = p._py;
+    const isEve = p.eve !== 'exogenous';
+    const r = isEve ? baseR + 1.1 : baseR;
+    const node = g.append('g').attr('class', 'vq-scatter-pt').style('cursor', 'pointer');
+    if (isEve) {
+      // Crisp white outer halo + purple EVE border so overlapping diamonds stay separated
+      node.append('polygon')
+        .attr('points', `${px},${py - (r + 1.1)} ${px + (r + 1.1)},${py} ${px},${py + (r + 1.1)} ${px - (r + 1.1)},${py}`)
+        .attr('fill', 'none').attr('stroke', 'var(--vq-surface)').attr('stroke-width', 1.6)
+        .attr('pointer-events', 'none');
+      node.append('polygon')
+        .attr('class', 'vq-scatter-shape')
+        .attr('points', `${px},${py - r} ${px + r},${py} ${px},${py + r} ${px - r},${py}`)
+        .attr('fill', _NOV_COLOR[p.cls]).attr('fill-opacity', Math.min(0.92, baseOp + 0.08))
+        .attr('stroke', p.eve === 'EVE' ? 'var(--vq-eve)' : 'var(--vq-eve-partial)')
+        .attr('stroke-width', Math.max(1.4, strokeW + 0.25));
+    } else {
+      node.append('circle')
+        .attr('class', 'vq-scatter-shape')
+        .attr('cx', px).attr('cy', py).attr('r', r)
+        .attr('fill', _NOV_COLOR[p.cls]).attr('fill-opacity', baseOp)
+        .attr('stroke', 'var(--vq-surface)').attr('stroke-width', strokeW);
+    }
+    node
+      .on('mouseenter', function () {
+        d3.select(this).raise();
+        d3.select(this).select('.vq-scatter-shape')
+          .attr('fill-opacity', 1)
+          .attr('stroke', isEve ? 'var(--vq-eve)' : 'var(--vq-primary)')
+          .attr('stroke-width', 2.2);
+      })
       .on('mousemove', evt => VQ.tooltipShow(`
         <div class="vq-tooltip__title">${esc(p.s.id)}</div>
         <div style="margin-bottom:4px;font-style:italic">${esc(p.species)}</div>
@@ -982,8 +1305,16 @@ function _renderSimilarityScatter(viral, source) {
           <span class="vq-tooltip__key">Family</span><span>${esc(p.s.taxonomy?.family || '—')}</span>
           <span class="vq-tooltip__key">Class</span><span>${_CLASS_LABEL[_seqClass(p.s)]}</span>
           <span class="vq-tooltip__key">Novelty</span><span>${_NOV_LABEL[p.cls]}</span>
+          ${nEvePts ? `<span class="vq-tooltip__key">Origin</span><span>${p.eve === 'exogenous' ? 'Exogenous' : esc(p.eve)}</span>` : ''}
+          ${p._overlap > 1 ? `<span class="vq-tooltip__key">Cluster</span><span>${p._overlap} overlapping hits (offset)</span>` : ''}
         </div>`, evt))
-      .on('mouseleave', VQ.tooltipHide)
+      .on('mouseleave', function () {
+        VQ.tooltipHide();
+        d3.select(this).select('.vq-scatter-shape')
+          .attr('fill-opacity', isEve ? Math.min(0.92, baseOp + 0.08) : baseOp)
+          .attr('stroke', isEve ? (p.eve === 'EVE' ? 'var(--vq-eve)' : 'var(--vq-eve-partial)') : 'var(--vq-surface)')
+          .attr('stroke-width', isEve ? Math.max(1.4, strokeW + 0.25) : strokeW);
+      })
       .on('click', () => { VQ.tooltipHide(); VQ.jumpToViewer(p.s.id); });
   });
 
@@ -1001,6 +1332,13 @@ function _renderSimilarityScatter(viral, source) {
     // from the label length (10 px font ≈ 5.6 px per character).
     lx += 8 + t.text().length * 5.6 + 16;
   });
+  if (nEvePts) {
+    const item = lg.append('g').attr('transform', `translate(${lx},0)`);
+    item.append('polygon').attr('points', '0,-4.5 4.5,0 0,4.5 -4.5,0')
+      .attr('fill', 'var(--vq-surface)').attr('stroke', 'var(--vq-eve)').attr('stroke-width', 1.6);
+    item.append('text').attr('x', 9).attr('y', 3.5).attr('font-size', 10).attr('font-weight', 600)
+      .attr('fill', 'var(--vq-eve)').text(`EVE ${nEvePts}`);
+  }
 
   wrap.appendChild(svg.node());
 }
@@ -1050,7 +1388,7 @@ function _renderTaxDonut(sequences, rank) {
   }
 
   const total = entries.reduce((a, [, n]) => a + n, 0);
-  if (sub) sub.textContent = `across ${total} confirmed sequence${total !== 1 ? 's' : ''}`;
+  if (sub) sub.textContent = `${total} contig${total !== 1 ? 's' : ''}`;
 
   if (!total) {
     wrap.innerHTML = '<div class="vq-empty" style="padding:20px">No viral sequences.</div>';
@@ -1197,7 +1535,7 @@ function _renderTopDomains(sequences, database) {
   const data = all.slice(0, _TOP_DOMAINS_N);
   const sub  = document.getElementById('stats-domains-sub');
   if (sub) sub.textContent =
-    `${database} · top ${data.length} of ${all.length} model${all.length === 1 ? '' : 's'} · sequences per model`;
+    `${database} · top ${data.length} / ${all.length} model${all.length === 1 ? '' : 's'}`;
 
   if (!data.length) {
     wrap.innerHTML = '<div class="vq-empty" style="padding:24px 16px;font-size:12px">No domains.</div>';
@@ -1475,8 +1813,7 @@ function _renderLengthHistogram(sequences) {
 
   const sub = document.getElementById('stats-length-sub');
   if (sub) sub.textContent =
-    `${lengths.length.toLocaleString()} viral sequences · median ${_fmtLen(d3.median(lengths))} bp · ` +
-    `log scale, ${nBins} bins`;
+    `${lengths.length.toLocaleString()} contigs · median ${_fmtLen(d3.median(lengths))} bp`;
 
   // Same frame as the BLASTx / BLASTn histograms; height fills the card
   const W     = Math.max(wrap.clientWidth || 0, 200);
@@ -1717,9 +2054,11 @@ function _renderNRClassification(sequences) {
 
 
 window.vqInitViruses = vqInitViruses;
-// Novelty rule + palette, shared with the multi-sample Overview.
+// Novelty rule + palette + orthogonal EVE helper, shared with the multi-sample Overview.
 window.vqNovelty = {
   tier: s => _seqNovelty(s).tier,
+  eveStatus: _eveStatus,
+  isFullEve: s => _eveStatus(s) === 'EVE',
   order: _NOV_ORDER, label: _NOV_LABEL, long: _NOV_LONG, color: _NOV_COLOR, novel: _NOVEL_TIERS,
   info: _NOV_INFO, flags: _NOV_FLAGS,
 };

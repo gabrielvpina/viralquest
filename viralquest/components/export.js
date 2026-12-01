@@ -603,6 +603,7 @@ function _applyInlineVars(svg) {
   const vars  = [
     '--vq-primary','--vq-primary-light','--vq-accent','--vq-accent-dark',
     '--vq-accent-subtle','--vq-success','--vq-warning','--vq-danger',
+    '--vq-eve','--vq-eve-partial',
     '--vq-muted','--vq-bg','--vq-surface','--vq-surface-2','--vq-border',
     '--vq-border-dark','--vq-text','--vq-text-2','--vq-text-3',
     '--vq-font','--vq-font-mono',

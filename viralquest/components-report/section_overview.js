@@ -45,9 +45,14 @@ function vqInitOverview(report) {
   });
   const sharedSpecies = [...speciesSamples.values()].filter(ss => ss.size > 1).length;
 
-  const novelOf = list => NOV ? list.filter(q => NOV.novel.includes(NOV.tier(q))).length : null;
+  const novelOf = list => NOV
+    ? list.filter(q => NOV.novel.includes(NOV.tier(q)) && !(NOV.isFullEve && NOV.isFullEve(q))).length
+    : null;
   samples.forEach(s => { s._novel = novelOf(bySample.get(s.sample) || []); });
   const totalNovel = NOV ? samples.reduce((a, s) => a + (s._novel || 0), 0) : null;
+  const novelFullEve = NOV && NOV.isFullEve
+    ? seqs.filter(q => NOV.novel.includes(NOV.tier(q)) && NOV.isFullEve(q)).length
+    : 0;
 
   const confirmedPer = samples.map(s => s.n_confirmed || 0).sort((a, b) => a - b);
   const medConfirmed = confirmedPer[Math.floor((confirmedPer.length - 1) / 2)];
@@ -93,7 +98,7 @@ function vqInitOverview(report) {
         ${_chip('Viral Species', fmt(speciesSamples.size), '',
                 `best BLASTx hit · ${fmt(sharedSpecies)} shared by ≥2 samples`)}
         ${totalNovel != null ? _chip('Putative Novel', fmt(totalNovel), 'accent',
-                `${VQ.pct(totalNovel, totalConfirmed)} of confirmed · novel species + divergent`) : ''}
+                `${VQ.pct(totalNovel, totalConfirmed)} of confirmed · novel species + divergent${novelFullEve ? ` · ${fmt(novelFullEve)} EVE excl.` : ''}`) : ''}
         ${_chip('Viral Families', fmt(familyUnion.size), '',
                 `${fmt(coreFamilies.length)} found in every sample`)}
       </div>
@@ -181,13 +186,13 @@ const _body = id => document.getElementById(id + '-body');
 
 const _WF_ORDER = [
   'parse', 'orfs', 'refseq', 'hmm', 'nr', 'blastn', 'pfam', 'synteny', 'taxonomy',
-  'clusters', 'salmon', 'seq_quality', 'coverage', 'heuristic', 'llm', 'export',
+  'clusters', 'salmon', 'seq_quality', 'coverage', 'eves', 'heuristic', 'llm', 'export',
 ];
 const _WF_SHORT = {
   parse: 'Parse FASTA', orfs: 'ORFs', refseq: 'RefSeq', hmm: 'HMM filter',
   nr: 'Diamond NR', blastn: 'BLASTn', pfam: 'Pfam', synteny: 'Synteny', taxonomy: 'Taxonomy',
   clusters: 'Clusters', salmon: 'Salmon', seq_quality: 'Seq quality',
-  coverage: 'Coverage', heuristic: 'Heuristic', llm: 'LLM', export: 'Export',
+  coverage: 'Coverage', eves: 'EVE scan', heuristic: 'Heuristic', llm: 'LLM', export: 'Export',
 };
 const _WF_STATUS = {
   done:    { label: 'Completed', color: 'var(--vq-success)', glyph: '✓' },
@@ -228,15 +233,19 @@ function _wfLanes(samples) {
     if (wf && (wf.steps || []).length) {
       const steps = {};
       wf.steps.forEach(st => { steps[st.key] = st; });
-      const list  = wf.steps;
-      const total = wf.total_seconds || list.reduce((a, st) => a + (st.seconds || 0), 0);
+      const list    = wf.steps;
+      const stepSum = list.reduce((a, st) => a + (st.seconds || 0), 0);
+      const total   = Math.max(wf.total_seconds || 0, stepSum);
       const overall = list.some(st => st.status === 'error')   ? 'error'
                     : list.some(st => st.status === 'partial') ? 'partial' : 'done';
-      return { sample: s.sample, legacy: false, steps, list, total, overall,
+      const reloaded = list.some(st => /--reload/i.test(st.message || ''));
+      return { sample: s.sample, legacy: false, reloaded, steps, list, total, overall,
                options: wf.options || {}, started: wf.started_at, version: wf.version };
     }
-    // Legacy run: only the optional stages detected from the results are known.
+    // Legacy run (no workflow record): infer stages from results (including steps
+    // added post-hoc by --reload such as synteny, EVE scan and heuristic scoring).
     const flags = s.steps || {};
+    const extra = s.extra_steps || {};
     const steps = {};
     ['nr', 'blastn', 'salmon', 'llm'].forEach(k => {
       if (!(k in flags)) return;
@@ -244,8 +253,28 @@ function _wfLanes(samples) {
                    seconds: null, details: {},
                    message: 'detected from results — no workflow record (run before v3.0.2)' };
     });
-    return { sample: s.sample, legacy: true, steps, list: Object.values(steps), total: null,
-             overall: 'legacy', options: { cap3: !!flags.cap3 }, started: null, version: null };
+    ['synteny', 'seq_quality', 'eves', 'heuristic'].forEach(k => {
+      if (!extra[k]) return;
+      const isReloadStep = k === 'synteny' || k === 'eves';
+      steps[k] = {
+        key: k,
+        label: _WF_SHORT[k] || k,
+        status: 'done',
+        seconds: null,
+        details: k === 'eves' && extra.host_genome ? { 'Host genome': extra.host_genome } : {},
+        message: isReloadStep
+          ? 'detected from results (added via --reload)'
+          : 'detected from results — no original workflow record',
+      };
+    });
+    const orderedList = _WF_ORDER.filter(k => steps[k]).map(k => steps[k]);
+    return {
+      sample: s.sample, legacy: true, reloaded: !!extra.reloaded,
+      steps, list: orderedList, total: null,
+      overall: 'legacy',
+      options: { cap3: !!flags.cap3, host_genome: extra.host_genome || null },
+      started: null, version: null,
+    };
   });
 }
 
@@ -263,7 +292,12 @@ function _wfOptionChips(o, legacy) {
   const opt = (label, value, on = true) =>
     `<span class="vq-wf-opt${on ? '' : ' vq-wf-opt--off'}">
        <span class="vq-wf-opt__k">${esc(label)}</span>${esc(value)}</span>`;
-  if (legacy) return opt('CAP3', o.cap3 ? 'on' : 'off', !!o.cap3);
+  if (legacy) {
+    return [
+      opt('CAP3', o.cap3 ? 'on' : 'off', !!o.cap3),
+      o.host_genome ? opt('Host genome', o.host_genome, true) : '',
+    ].join('');
+  }
   const reads = (o.reads || []).length
     ? `${o.reads.length} file${o.reads.length > 1 ? 's' : ''}${o.read_type ? ' · ' + o.read_type : ''}`
     : 'off';
@@ -275,6 +309,7 @@ function _wfOptionChips(o, legacy) {
     opt('BLASTn', o.blastn || 'off', !!o.blastn),
     opt('Reads', reads, !!(o.reads || []).length),
     o.transcriptome ? opt('Transcriptome', o.transcriptome) : '',
+    opt('Host genome', o.host_genome || 'off', !!o.host_genome),
     opt('LLM', o.llm || 'off', !!o.llm),
     o.force ? opt('Force', 'on') : '',
   ].join('');
@@ -291,6 +326,7 @@ function _wfSharedOptions(lanes) {
     ['NR',      o => o.nr_db || 'off'],
     ['BLASTn',  o => o.blastn || 'off'],
     ['Reads',   o => (o.reads || []).length ? (o.read_type || 'on') : 'off'],
+    ['Host',    o => o.host_genome || 'off'],
     ['LLM',     o => o.llm || 'off'],
   ];
   return fields.map(([label, get]) => {
@@ -391,8 +427,21 @@ function _renderWorkflowMatrix(samples) {
       const right = idx.some(x => x <= c) && idx.some(x => x > c) ? seg(c, c + 1) : '';
       const lines = `${left ? `<span class="ov-wf-line ov-wf-line--l" ${left}></span>` : ''}
                      ${right ? `<span class="ov-wf-line ov-wf-line--r" ${right}></span>` : ''}`;
-      if (!st) return `<div class="ov-wf-cell ov-wf-cell--none">${lines}<span class="ov-wf-dot"></span></div>`;
-      const time = st.status === 'skipped' ? 'skipped' : (l.legacy ? 'ran' : _fmtDur(st.seconds));
+      if (!st) {
+        // Column exists because another sample ran it (e.g. Synteny or EVE scan
+        // added via --reload, or a newer pipeline version). Render a clear
+        // skipped-style placeholder instead of an invisible gap in the lane.
+        return `
+          <div class="ov-wf-cell ov-wf-cell--skipped ov-wf-cell--missing"
+               data-wf-missing="${esc(_WF_SHORT[k] || k)}" data-wf-sample="${esc(l.sample)}">
+            ${lines}
+            <span class="ov-wf-dot" style="--ov-wf-c:var(--vq-text-3)"></span>
+            <span class="ov-wf-time">not run</span>
+          </div>`;
+      }
+      const isReloaded = /--reload/i.test(st.message || '');
+      const time = st.status === 'skipped' ? 'skipped'
+        : (st.seconds != null ? _fmtDur(st.seconds) : (isReloaded ? 'reloaded' : 'ran'));
       return `
         <button type="button" class="ov-wf-cell ov-wf-cell--${st.status}${l.legacy ? ' ov-wf-cell--legacy' : ''}"
                 data-wf-lane="${li}" data-wf-key="${esc(k)}">
@@ -435,6 +484,14 @@ function _renderWorkflowMatrix(samples) {
       </div>`, evt));
     btn.addEventListener('mouseleave', VQ.tooltipHide);
   });
+  host.querySelectorAll('.ov-wf-cell--missing').forEach(cell => {
+    cell.addEventListener('mousemove', evt => VQ.tooltipShow(`
+      <div class="vq-tooltip__title">${esc(cell.dataset.wfSample)} · ${esc(cell.dataset.wfMissing)}</div>
+      <div class="vq-tooltip__row">
+        <span class="vq-tooltip__key">Status</span><span>Not run / not recorded</span>
+      </div>`, evt));
+    cell.addEventListener('mouseleave', VQ.tooltipHide);
+  });
 
   // ── Detail panel: sample run (options, time per step) + selected step ────
   const detail = document.getElementById('ov-wf-detail');
@@ -467,10 +524,13 @@ function _renderWorkflowMatrix(samples) {
         ${_wfPill(l.overall === 'legacy' ? 'skipped' : l.overall,
                   l.legacy ? 'No workflow record' : _WF_OVERALL_TEXT[l.overall])}
         <span class="vq-wf-detail__time">
-          ${l.legacy ? 'run before v3.0.2' : `
+          ${l.legacy
+            ? (l.reloaded ? 'no original workflow record · updated via --reload' : 'run before v3.0.2')
+            : `
             ${l.started ? 'started ' + esc(new Date(l.started).toLocaleString()) + ' · ' : ''}
             ${runN} step${runN === 1 ? '' : 's'} run · ${_fmtDur(l.total)}
-            ${l.version ? ' · ViralQuest v' + esc(l.version) : ''}`}
+            ${l.version ? ' · ViralQuest v' + esc(l.version) : ''}
+            ${l.reloaded ? ' · updated via --reload' : ''}`}
         </span>
       </div>
       <div class="vq-wf-opts">${_wfOptionChips(l.options, l.legacy)}</div>
