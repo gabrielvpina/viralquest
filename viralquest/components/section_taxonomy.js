@@ -180,17 +180,25 @@ const ORF_CAT = {
   other:       { label: 'Other',       fill: '#f8fafc', stroke: '#64748b', dom: '#475569' },
 };
 
-const _POLY_RE = /\b(polyprotein|gag-pol|orf1ab)\b/i;
-const _REPL_RE = /\b(rdrp|rna[- ]dependent|polymerase|replicase|helicase|methyltransferase|mtase|ftsj|reverse transcriptase|integrase|endonuclease|primase|protease|peptidase|capping|guanylyltransferase|ribonuclease|rnase|ntpase|atpase|rep\b|ns1\b|non[- ]?structural|l[- ]protein|large protein|pol\b|rnapol|dnapol|topoisomerase|ligase|kinase|exonuclease)\b/i;
-const _STRU_RE = /\b(capsid|coat|nucleocapsid|nucleoprotein|glycoprotein|matrix|envelope|spike|structural|vp1|vp2|vp3|vp4|gag\b|env\b|sp24|virion|membrane|fiber|tail|head|portal|major capsid|minor capsid|shell|tubule|movement)\b/i;
+const _POLY_RE = /\b(polyprotein|gag-pol|orf1ab|replicase polyprotein)\b/i;
+const _REPL_RE = /\b(rdrp|rna[- ]dependent|polymerase|dnapol|rnapol|replicase|helicase|methyltransferase|mtase|ftsj|reverse transcriptase|integrase|endonuclease|primase|protease|peptidase|proteinase|capping|guanylyltransferase|ribonuclease|rnase|ntpase|atpase|ribonucleotide reductase|thymidine kinase|topoisomerase|ligase|kinase|exonuclease|phosphoprotein|polymerase-associated|lef-?\d+|rep\b|ns\d\b|non[- ]?structural|l[- ]protein|large protein|pol\b)\b/i;
+const _STRU_RE = /\b(capsid|major capsid|minor capsid|coat|nucleocapsid|nucleoprotein|glycoprotein|gp\d+|matrix|envelope|spike|surface glycoprotein|structural|polyhedrin|granulin|p74\b|pif-?\d*|vp\d+|gag\b|env\b|sp24|virion|membrane|fiber|tail|head|portal|shell|tubule|tegument|movement|occlusion)\b/i;
 
-function _classifyOrf(orf) {
+function _classifyOrf(orf, synGene) {
+  const synProd = synGene ? (synGene.product || '') : '';
   const doms = orf.domains || [];
-  if (!doms.length) return 'other';
-  const blob = doms.map(d => `${d.description || ''} ${d.target || ''} ${d.type || ''}`).join(' ');
+  const domBlob = doms.map(d => `${d.description || ''} ${d.target || ''} ${d.type || ''}`).join(' ');
+  const blob = `${synProd} ${domBlob}`.trim();
+  if (!blob) return 'other';
   const isPoly = _POLY_RE.test(blob);
   const isRepl = _REPL_RE.test(blob);
   const isStru = _STRU_RE.test(blob);
+  // Check synteny product specifically first so e.g. 'glycoprotein' isn't shadowed
+  if (synProd) {
+    if (_POLY_RE.test(synProd)) return 'polyprotein';
+    if (_REPL_RE.test(synProd) && !_STRU_RE.test(synProd)) return 'replication';
+    if (_STRU_RE.test(synProd) && !_REPL_RE.test(synProd)) return 'structural';
+  }
   if (isPoly && (orf.length_aa || 0) >= 600) return 'polyprotein';
   if (isRepl) return 'replication';
   if (isStru) return 'structural';
@@ -200,28 +208,63 @@ function _classifyOrf(orf) {
 
 const _SHORT_MOTIFS = [
   [/rna[- ]dependent|rdrp/i, 'RdRp'],
+  [/dna[- ]directed dna polymerase|\bdna polymerase\b|\bdnapol\b/i, 'DNAPol'],
+  [/\b(lef[- ]?\d+)\b/i, (_, s) => s.toUpperCase().replace(/\s+/g, '-')],
+  [/dna[- ]directed rna polymerase|\brna polymerase\b|\brnapol\b/i, 'RNAPol'],
   [/reverse transcriptase|\brt\b/i, 'RT'],
+  [/major capsid|\bmcp\b/i, 'MCP'],
   [/helicase/i, 'Hel'],
   [/methyltransferase|mtase/i, 'MTase'],
   [/ftsj/i, 'FtsJ'],
   [/integrase/i, 'Int'],
-  [/protease|peptidase/i, 'Pro'],
+  [/caspase/i, 'Casp'],
+  [/protease|peptidase|proteinase/i, 'Pro'],
+  [/ribonucleotide reductase|\brnr\b/i, 'RNR'],
+  [/thymidine kinase|\btk\b/i, 'TK'],
+  [/polyhedrin|granulin/i, 'Polh'],
+  [/\b(pif[- ]?\d+)\b/i, (_, s) => s.toUpperCase().replace(/\s+/g, '-')],
+  [/\b(gp\d+)\b/i, (_, s) => s.toUpperCase()],
+  [/\b(p74)\b/i, 'P74'],
+  [/\b(vp\d+)\b/i, (_, s) => s.toUpperCase()],
+  [/\b(ns\d[a-z]?)\b/i, (_, s) => s.toUpperCase()],
+  [/\b(pp3)\b/i, 'PP3'],
+  [/\b(bro[- ]?[a-z0-9]*)\b/i, 'BRO'],
+  [/\b(orf1ab)\b/i, 'ORF1ab'],
+  [/\b(orf\d+[a-z]?)\b/i, (_, s) => s.toUpperCase()],
+  [/polyprotein/i, 'Poly'],
+  [/polymerase-associated|phosphoprotein/i, 'P'],
   [/nucleocapsid|nucleoprotein/i, 'N'],
+  [/spike|surface glycoprotein/i, 'S'],
+  [/matrix|membrane/i, 'M'],
   [/glycoprotein/i, 'G'],
-  [/matrix/i, 'M'],
   [/capsid|coat/i, 'CP'],
-  [/envelope|\benv\b/i, 'Env'],
+  [/envelope|\benv\b/i, 'E'],
   [/\bgag\b/i, 'Gag'],
-  [/\bpol\b|polyprotein/i, 'Pol'],
+  [/\bpol\b/i, 'Pol'],
   [/polymerase/i, 'Pol'],
   [/rnase|ribonuclease/i, 'RNase'],
   [/endonuclease/i, 'Endo'],
   [/primase/i, 'Prim'],
+  [/atpase|ntpase/i, 'ATPase'],
+  [/ubiquitin/i, 'Ubi'],
   [/\brep\b|replicase/i, 'Rep'],
   [/sp24/i, 'SP24'],
-  [/spike/i, 'S'],
-  [/\bvp(\d)\b/i, (_, n) => 'VP' + n],
 ];
+
+const _UNINFORMATIVE_PROD_RE = /^(hypothetical|uncharacterized|unknown|unnamed|putative|predicted)?\s*(viral\s*)?(protein|orf|cds)?\s*$/i;
+
+function _shortSyntenyLabel(product) {
+  const clean = (product || '').trim();
+  if (!clean) return '';
+  if (/^\d+$/.test(clean) || _UNINFORMATIVE_PROD_RE.test(clean)) return '';
+  for (const [re, out] of _SHORT_MOTIFS) {
+    const m = clean.match(re);
+    if (m) return typeof out === 'function' ? out(...m) : out;
+  }
+  // Preserve short informative gene symbols like "E", "X", "V", "Tat", "UL30"
+  if (clean.length <= 8 && /[a-zA-Z]/.test(clean) && !/\s/.test(clean)) return clean;
+  return '';
+}
 
 function _shortDomainLabel(dom) {
   const txt = `${dom.description || ''} ${dom.target || ''}`;
@@ -318,6 +361,7 @@ let _ctx = {
   clusters: [],
   samples: [],        // [{ name, inputReads, hasSalmon }]
   seqQuant: new Map(),// single-sample seqId → { tpm, reads, rpm }
+  syntenyRefs: {},    // accession → { accession, title, organism, length, cds: [...] }
   hasQuant: false,
   hasRpm: false,
   hasTpm: false,
@@ -334,7 +378,7 @@ let _st = {
   genome: 'all',
   family: 'all',
   limit: 40,              // 25 | 40 | 80 | 0 (all)
-  scaleMode: 'shared',    // 'shared' | 'fit'
+  scaleMode: 'smart',     // 'smart' | 'linear' | 'fit'
   minSamples: 1,          // multi-sample only (1 = all, 2 = ≥2 samples)
   q: '',
 };
@@ -413,6 +457,12 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
 
   const hasQuant = hasRpm || hasTpm || hasReads;
   const hasClusters = clusters.length > 0;
+  const syntenyRefs = Object.assign(
+    {},
+    report.synteny_references || {},
+    (report.synteny && report.synteny.references) || {},
+    (report.general_synteny && report.general_synteny.references) || {},
+  );
 
   _ctx = {
     multi: isMulti,
@@ -420,6 +470,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
     clusters,
     samples,
     seqQuant,
+    syntenyRefs,
     hasQuant,
     hasRpm,
     hasTpm,
@@ -437,7 +488,7 @@ function vqInitTaxonomy(arg1, arg2, arg3) {
     genome: 'all',
     family: 'all',
     limit: 40,
-    scaleMode: 'shared',
+    scaleMode: 'smart',
     minSamples: 1,
     q: '',
   };
@@ -813,8 +864,9 @@ function _renderShell(el) {
             <div class="tax-ctrl-box">
               <span class="vq-filter-field__label">ORF genome scale</span>
               <div class="vq-toggle" id="tax-scale" role="tablist" aria-label="ORF scale mode">
-                <button class="vq-toggle__btn active" type="button" data-scale="shared" title="All contigs drawn on a common kb scale">Shared kb</button>
-                <button class="vq-toggle__btn" type="button" data-scale="fit" title="Normalize each contig to full track width">Fit width</button>
+                <button class="vq-toggle__btn active" type="button" data-scale="smart" title="Linear kb scale with automatic axis break (//) when giant genomes are present">Smart kb</button>
+                <button class="vq-toggle__btn" type="button" data-scale="linear" title="Strict unbroken linear kb scale across all genomes">Linear</button>
+                <button class="vq-toggle__btn" type="button" data-scale="fit" title="Normalize each contig to full track width to inspect dense/large genomes">Fit width</button>
               </div>
             </div>
           </div>
@@ -1023,12 +1075,16 @@ function _renderKpis(rows) {
   const families = new Set(rows.map(r => r.tax.family).filter(f => f && f !== 'Unclassified'));
   const genera = new Set(rows.map(r => r.tax.genus).filter(g => g && g !== 'unassigned'));
   const topVqRow = rows.reduce((a, r) => ((r.bestVq ?? -1) > (a?.bestVq ?? -1) ? r : a), null);
+  const withSyn = rows.filter(r => _syntenyInfoForSeq(r.best).hasSynteny).length;
   const withDom = rows.filter(r => (r.best?.orfs || []).some(o => (o.domains || []).length > 0)).length;
   const sumQuant = _ctx.hasQuant
     ? rows.reduce((acc, r) => acc + (r.metricVal || 0), 0)
     : null;
   const metricLabel = _st.metric.toUpperCase();
   const unitLabel = { clusters: 'Clusters', species: 'Species', genus: 'Genera', family: 'Families', contigs: 'Contigs' }[_st.groupBy] || 'Rows';
+  const annotSub = withSyn
+    ? `${fmt(withSyn)} synteny · ${fmt(withDom)} HMM annotated`
+    : `${fmt(withDom)}/${fmt(rows.length)} reps with HMM domains`;
 
   host.innerHTML = [
     VQ.statChip('Genome Classes', fmt(genomes.size), 'accent',
@@ -1040,10 +1096,8 @@ function _renderKpis(rows) {
     VQ.statChip('Highest VQ-Score', topVqRow && topVqRow.bestVq != null ? String(topVqRow.bestVq) : '—', 'success',
       topVqRow ? topVqRow.shortLabel : 'no score'),
     _ctx.hasQuant
-      ? VQ.statChip(`Total ${metricLabel}`, _fmtQuant(sumQuant), '',
-          `${fmt(withDom)}/${fmt(rows.length)} reps with HMM domains`)
-      : VQ.statChip('Annotated ORFs', `${fmt(withDom)}/${fmt(rows.length)}`, '',
-          'best-VQ contigs with HMM domains'),
+      ? VQ.statChip(`Total ${metricLabel}`, _fmtQuant(sumQuant), '', annotSub)
+      : VQ.statChip('Annotated Reps', `${fmt(Math.max(withSyn, withDom))}/${fmt(rows.length)}`, '', annotSub),
   ].join('');
 }
 
@@ -1570,69 +1624,120 @@ function _drawAtlas() {
       .text(sc != null ? String(sc) : '—');
   });
 
-  // ── 3. ORF & HMM DOMAIN ARCHITECTURE PANEL (Best-VQ Contig) ─────────────
+  // ── 3. ORF, SYNTENY GENE & HMM DOMAIN ARCHITECTURE (Best-VQ Contig) ──────
   const orfG = svg.append('g').attr('class', 'tax-orfs');
-  const maxLen = Math.max(500, ...rows.map(r => r.best?.length || 0));
-  const usableOrfW = orfW - 44; // leave right room for contig length tag (e.g. 12.8k)
+  const usableOrfW = orfW - 52; // leave right room for contig length tag (e.g. 186.2 kb)
+  const gScale = _makeGenomeMapper(rows, usableOrfW, _st.scaleMode);
+
+  // Subtle vertical axis-break guide behind rows when Smart kb break is active
+  if (gScale.hasBreak) {
+    const bx = xOrfStart + gScale.breakX;
+    orfG.append('line')
+      .attr('x1', bx).attr('x2', bx)
+      .attr('y1', TOP_H - 4).attr('y2', TOP_H + BODY_H + 4)
+      .attr('stroke', '#cbd5e1')
+      .attr('stroke-width', 1)
+      .attr('stroke-dasharray', '3,3');
+    orfG.append('text')
+      .attr('x', bx).attr('y', TOP_H - 14)
+      .attr('text-anchor', 'middle')
+      .attr('font-size', 9.5)
+      .attr('font-family', 'var(--vq-font-mono)')
+      .attr('fill', '#94a3b8')
+      .text(`${_fmtKb(gScale.capLen)} //`);
+  }
 
   rowRects.forEach(rr => {
     const r = rr.row;
     const seq = r.best;
     const seqLen = Math.max(1, seq?.length || 1);
-    const trackW = _st.scaleMode === 'shared'
-      ? Math.max(26, (seqLen / maxLen) * usableOrfW)
-      : usableOrfW;
-    const pxPerNt = trackW / seqLen;
+    const trackEnd = gScale.mapNt(seqLen, seqLen);
     const cy = rr.ym - 2;
     const arrowH = Math.min(16, ROW_H - 16);
+    const yTop = cy - arrowH / 2;
+    const yBot = cy + arrowH / 2;
 
     const gSeq = orfG.append('g')
       .attr('cursor', 'pointer')
       .on('click', () => { if (r.jumpId) VQ.jumpToViewer(r.jumpId); });
 
-    // Contig backbone line
-    gSeq.append('line')
-      .attr('x1', xOrfStart).attr('x2', xOrfStart + trackW)
-      .attr('y1', cy).attr('y2', cy)
-      .attr('stroke', '#334155').attr('stroke-width', 1.4);
+    // Contig backbone line (with clean // break if contig extends past capLen)
+    const exceedsCap = gScale.hasBreak && seqLen > gScale.capLen;
+    if (exceedsCap) {
+      const b0 = xOrfStart + gScale.breakX - 4;
+      const b1 = xOrfStart + gScale.breakX + 4;
+      gSeq.append('line')
+        .attr('x1', xOrfStart).attr('x2', b0)
+        .attr('y1', cy).attr('y2', cy)
+        .attr('stroke', '#334155').attr('stroke-width', 1.4);
+      gSeq.append('line')
+        .attr('x1', b1).attr('x2', xOrfStart + trackEnd)
+        .attr('y1', cy).attr('y2', cy)
+        .attr('stroke', '#334155').attr('stroke-width', 1.4);
+    } else {
+      gSeq.append('line')
+        .attr('x1', xOrfStart).attr('x2', xOrfStart + trackEnd)
+        .attr('y1', cy).attr('y2', cy)
+        .attr('stroke', '#334155').attr('stroke-width', 1.4);
+    }
 
-    // Draw ORFs sorted shortest-last or longest-first so small nested ORFs stay clickable
-    const orfs = [...(seq?.orfs || [])]
-      .filter(o => o.start_position != null && o.stop_position != null)
-      .sort((a, b) => (b.length_nt || 0) - (a.length_nt || 0));
+    // Resolve synteny genes + ORFs (suppresses antisense shadow ORFs when synteny exists)
+    const synInfo = _syntenyInfoForSeq(seq);
+    const displayOrfs = synInfo.displayOrfs;
+    const dense = displayOrfs.length > 15;
+    const minOrfPx = dense ? 1.6 : 3.8;
+    const strokeW = dense ? 0.65 : 1.0;
 
-    // Track placed domain labels so they never collide on the same row
-    const placedLabels = [];
+    // Draw z-order: unannotated first, then HMM-annotated, then synteny-annotated on top
+    const drawOrder = [...displayOrfs].sort((a, b) => {
+      const pa = (a.synGene ? 2 : 0) + ((a.orf.domains || []).length ? 1 : 0);
+      const pb = (b.synGene ? 2 : 0) + ((b.orf.domains || []).length ? 1 : 0);
+      if (pa !== pb) return pa - pb;
+      return (b.eNt - b.sNt) - (a.eNt - a.sNt);
+    });
 
-    orfs.forEach(orf => {
-      const sNt = Math.max(0, Math.min(seqLen, (+orf.start_position || 1) - 1));
-      const eNt = Math.max(sNt + 1, Math.min(seqLen, +orf.stop_position || seqLen));
-      const ox = xOrfStart + sNt * pxPerNt;
-      const ow = Math.max(4, (eNt - sNt) * pxPerNt);
-      const rev = orf.strand === '-' || (orf.frame != null && orf.frame < 0);
-      const cat = _classifyOrf(orf);
+    // Collect candidate labels (synteny genes first, then HMM domains) so highest-value labels win
+    const labelCandidates = [];
+
+    drawOrder.forEach(item => {
+      const { orf, sNt, eNt, synGene, rev } = item;
+      const ox0 = xOrfStart + gScale.mapNt(sNt, seqLen);
+      const ox1 = xOrfStart + gScale.mapNt(eNt, seqLen);
+      const ox = ox0;
+      const ow = Math.max(minOrfPx, ox1 - ox0);
+      const cat = _classifyOrf(orf, synGene);
       const sty = ORF_CAT[cat];
 
-      const yTop = cy - arrowH / 2;
-      const yBot = cy + arrowH / 2;
-      const tip = Math.min(6, ow * 0.35);
-
-      const pts = !rev
-        ? `${ox},${yTop} ${ox + ow - tip},${yTop} ${ox + ow},${cy} ${ox + ow - tip},${yBot} ${ox},${yBot}`
-        : `${ox + ow},${yTop} ${ox + tip},${yTop} ${ox},${cy} ${ox + tip},${yBot} ${ox + ow},${yBot}`;
+      const tip = ow >= 5.5 ? Math.min(6, ow * 0.34) : 0;
+      const pts = tip > 0
+        ? (!rev
+            ? `${ox},${yTop} ${ox + ow - tip},${yTop} ${ox + ow},${cy} ${ox + ow - tip},${yBot} ${ox},${yBot}`
+            : `${ox + ow},${yTop} ${ox + tip},${yTop} ${ox},${cy} ${ox + tip},${yBot} ${ox + ow},${yBot}`)
+        : `${ox},${yTop} ${ox + ow},${yTop} ${ox + ow},${yBot} ${ox},${yBot}`;
 
       const gOrf = gSeq.append('g')
         .on('mousemove', evt => {
           evt.stopPropagation();
-          VQ.tooltipShow(_orfTooltip(r, seq, orf, cat), evt);
+          VQ.tooltipShow(_orfTooltip(r, seq, orf, cat, synGene), evt);
         })
         .on('mouseleave', VQ.tooltipHide);
 
       gOrf.append('polygon')
         .attr('points', pts)
         .attr('fill', sty.fill)
-        .attr('stroke', sty.stroke)
-        .attr('stroke-width', 1);
+        .attr('stroke', synGene && cat === 'other' ? '#334155' : sty.stroke)
+        .attr('stroke-width', synGene ? Math.max(strokeW, 0.9) : strokeW);
+
+      // Synteny gene label candidate (highest priority!)
+      if (synGene && synGene.shortLabel && ROW_H >= 30 && ow >= 4) {
+        labelCandidates.push({
+          priority: 3,
+          x: ox + ow / 2,
+          text: synGene.shortLabel,
+          isSynteny: true,
+          span: ow,
+        });
+      }
 
       // Inner dark HMM domain blocks (just like Hel / RdRp / MTase in reference!)
       const doms = _collapseDomains(orf.domains || []);
@@ -1643,13 +1748,10 @@ function _drawAtlas() {
       doms.forEach(dom => {
         const f0 = Math.max(0, Math.min(1, (dom.start - 1) / orfAa));
         const f1 = Math.max(f0, Math.min(1, dom.stop / orfAa));
-        const dx = rev
-          ? ox + ow * (1 - f1)
-          : ox + ow * f0;
-        const dw = Math.max(2.5, ow * (f1 - f0));
-        // Clip safely inside arrow body
-        const cx0 = Math.max(ox + 1.5, dx);
-        const cx1 = Math.min(ox + ow - 1.5, dx + dw);
+        const dx = rev ? ox + ow * (1 - f1) : ox + ow * f0;
+        const dw = Math.max(2.0, ow * (f1 - f0));
+        const cx0 = Math.max(ox + 1.2, dx);
+        const cx1 = Math.min(ox + ow - 1.2, dx + dw);
         if (cx1 > cx0) {
           gOrf.append('rect')
             .attr('x', cx0).attr('y', cy - domH / 2)
@@ -1658,34 +1760,68 @@ function _drawAtlas() {
             .attr('fill', sty.dom)
             .attr('opacity', 0.85);
 
-          // Short motif label underneath when row height & horizontal space permit
-          if (dom.shortLabel && ROW_H >= 32 && (cx1 - cx0) >= 10) {
-            const lx = (cx0 + cx1) / 2;
-            const lw = dom.shortLabel.length * 5.2 + 4;
-            const collides = placedLabels.some(([a, b]) => !(lx + lw / 2 < a || lx - lw / 2 > b));
-            if (!collides) {
-              placedLabels.push([lx - lw / 2, lx + lw / 2]);
-              gOrf.append('text')
-                .attr('x', lx).attr('y', yBot + 9.5)
-                .attr('text-anchor', 'middle')
-                .attr('font-size', 8.8)
-                .attr('font-style', 'italic')
-                .attr('fill', '#475569')
-                .attr('pointer-events', 'none')
-                .text(dom.shortLabel);
-            }
+          if (dom.shortLabel && ROW_H >= 30 && (cx1 - cx0) >= 8) {
+            labelCandidates.push({
+              priority: 1,
+              x: (cx0 + cx1) / 2,
+              text: dom.shortLabel,
+              isSynteny: false,
+              span: cx1 - cx0,
+            });
           }
         }
       });
     });
 
+    // Draw diagonal // axis-break slash cleanly on top of any giant genome backbone/ORF
+    if (exceedsCap) {
+      const bx = xOrfStart + gScale.breakX;
+      gSeq.append('rect')
+        .attr('x', bx - 4.5).attr('y', yTop - 2)
+        .attr('width', 9).attr('height', arrowH + 4)
+        .attr('fill', '#ffffff');
+      gSeq.append('line')
+        .attr('x1', bx - 4).attr('y1', yBot + 2)
+        .attr('x2', bx - 0.5).attr('y2', yTop - 2)
+        .attr('stroke', '#475569').attr('stroke-width', 1.3);
+      gSeq.append('line')
+        .attr('x1', bx + 0.5).attr('y1', yBot + 2)
+        .attr('x2', bx + 4).attr('y2', yTop - 2)
+        .attr('stroke', '#475569').attr('stroke-width', 1.3);
+    }
+
+    // Place non-overlapping gene / domain labels (synteny genes first, widest spans first)
+    const placedLabels = [];
+    labelCandidates
+      .sort((a, b) => b.priority - a.priority || b.span - a.span)
+      .forEach(cand => {
+        const lw = cand.text.length * 5.2 + 5;
+        const left = cand.x - lw / 2;
+        const right = cand.x + lw / 2;
+        if (left < xOrfStart - 4 || right > xOrfStart + usableOrfW + 4) return;
+        const collides = placedLabels.some(([a, b]) => !(right < a || left > b));
+        if (!collides) {
+          placedLabels.push([left, right]);
+          gSeq.append('text')
+            .attr('x', cand.x).attr('y', yBot + 9.5)
+            .attr('text-anchor', 'middle')
+            .attr('font-size', cand.isSynteny ? 8.9 : 8.6)
+            .attr('font-weight', cand.isSynteny ? 600 : 400)
+            .attr('font-style', cand.isSynteny ? 'normal' : 'italic')
+            .attr('fill', cand.isSynteny ? '#1e293b' : '#475569')
+            .attr('pointer-events', 'none')
+            .text(cand.text);
+        }
+      });
+
     // Subtle length readout to the right of the contig backbone
-    const lenTxt = seqLen >= 1000 ? (seqLen / 1000).toFixed(1) + ' kb' : seqLen + ' nt';
+    const lenTxt = _fmtKb(seqLen);
     gSeq.append('text')
-      .attr('x', xOrfStart + trackW + 6).attr('y', cy + 3.5)
+      .attr('x', xOrfStart + trackEnd + 6).attr('y', cy + 3.5)
       .attr('font-family', 'var(--vq-font-mono)')
       .attr('font-size', 9.5)
-      .attr('fill', '#64748b')
+      .attr('font-weight', exceedsCap ? 700 : 400)
+      .attr('fill', exceedsCap ? '#334155' : '#64748b')
       .text(lenTxt);
   });
 
@@ -1734,10 +1870,12 @@ function _drawAtlas() {
     }
   }
 
-  // Right legend: Scale bar (when shared scale) aligned to the ORF track
-  if (_st.scaleMode === 'shared') {
-    const niceKb = _niceScaleKb(maxLen);
-    const sbW = (niceKb * 1000 / maxLen) * usableOrfW;
+  // Right legend: Scale bar aligned to the ORF track
+  if (_st.scaleMode !== 'fit') {
+    const refCap = gScale.hasBreak ? gScale.capLen : gScale.maxLen;
+    const refPxW = gScale.hasBreak ? gScale.linearW : usableOrfW;
+    const niceKb = _niceScaleKb(refCap);
+    const sbW = Math.max(16, (niceKb * 1000 / refCap) * refPxW);
     const rx = xOrfStart;
     legG.append('line')
       .attr('x1', rx).attr('x2', rx + sbW)
@@ -1745,14 +1883,21 @@ function _drawAtlas() {
       .attr('stroke', '#0f172a').attr('stroke-width', 2);
     legG.append('line').attr('x1', rx).attr('x2', rx).attr('y1', legY + 5).attr('y2', legY + 13).attr('stroke', '#0f172a').attr('stroke-width', 1.2);
     legG.append('line').attr('x1', rx + sbW).attr('x2', rx + sbW).attr('y1', legY + 5).attr('y2', legY + 13).attr('stroke', '#0f172a').attr('stroke-width', 1.2);
+    const sbLbl = (niceKb >= 1 ? `${niceKb} kb` : `${Math.round(niceKb * 1000)} nt`)
+      + (gScale.hasBreak ? `  ·  // compressed >${_fmtKb(gScale.capLen)} (max ${_fmtKb(gScale.maxLen)})` : '');
     legG.append('text')
       .attr('x', rx + sbW + 8).attr('y', legY + 13)
       .attr('text-anchor', 'start')
-      .attr('font-size', 10.5).attr('font-family', 'var(--vq-font-mono)').attr('font-weight', 600).attr('fill', '#334155')
-      .text(niceKb >= 1 ? `${niceKb} kb` : `${Math.round(niceKb * 1000)} nt`);
+      .attr('font-size', 10.2).attr('font-family', 'var(--vq-font-mono)').attr('font-weight', 600).attr('fill', '#334155')
+      .text(sbLbl);
+  } else {
+    legG.append('text')
+      .attr('x', xOrfStart).attr('y', legY + 13)
+      .attr('font-size', 10.2).attr('font-family', 'var(--vq-font-mono)').attr('fill', '#64748b')
+      .text('Normalized width (0–100% of each contig)');
   }
 
-  // Bottom row: ORF functional classes + HMM domain key
+  // Bottom row: ORF functional classes + HMM domain + Synteny label key
   let orfLegX = xL1;
   const orfLegY = legY + 30;
   const orfCats = ['replication', 'structural', 'polyprotein', 'other'];
@@ -1773,7 +1918,6 @@ function _drawAtlas() {
       .text(c.label);
     orfLegX += 17 + c.label.length * 6.2 + 14;
   });
-  // Dark inner bar legend item
   legG.append('rect')
     .attr('x', orfLegX).attr('y', orfLegY + 2)
     .attr('width', 13).attr('height', 8).attr('rx', 1.5)
@@ -1782,16 +1926,192 @@ function _drawAtlas() {
     .attr('x', orfLegX + 17).attr('y', orfLegY + 10)
     .attr('font-size', 10.5).attr('fill', '#475569')
     .text('HMM domain');
+  orfLegX += 17 + 72 + 14;
+  legG.append('text')
+    .attr('x', orfLegX).attr('y', orfLegY + 10)
+    .attr('font-size', 10.2).attr('font-weight', 600).attr('fill', '#1e293b')
+    .text('Gene');
+  legG.append('text')
+    .attr('x', orfLegX + 30).attr('y', orfLegY + 10)
+    .attr('font-size', 10.2).attr('fill', '#64748b')
+    .text('= synteny · ');
+  legG.append('text')
+    .attr('x', orfLegX + 91).attr('y', orfLegY + 10)
+    .attr('font-size', 10.2).attr('font-style', 'italic').attr('fill', '#475569')
+    .text('Motif');
+  legG.append('text')
+    .attr('x', orfLegX + 120).attr('y', orfLegY + 10)
+    .attr('font-size', 10.2).attr('fill', '#64748b')
+    .text('= HMM');
 
   wrap.appendChild(svg.node());
 }
 
+// ── Synteny gene resolution & large-genome coordinate mapper ───────────────
+
+function _syntenyInfoForSeq(seq) {
+  if (!seq) return { hasSynteny: false, displayOrfs: [], geneProducts: [] };
+  const seqLen = Math.max(1, seq.length || 1);
+  const syn = (seq.general_synteny && (seq.general_synteny.hits || []).length)
+    ? seq.general_synteny
+    : (seq.synteny && (seq.synteny.hits || []).length ? seq.synteny : null);
+
+  const rawOrfs = (seq.orfs || [])
+    .filter(o => o.start_position != null && o.stop_position != null)
+    .map(o => {
+      const sNt = Math.max(0, Math.min(seqLen, (+o.start_position || 1) - 1));
+      const eNt = Math.max(sNt + 1, Math.min(seqLen, +o.stop_position || seqLen));
+      const rev = o.strand === '-' || (o.frame != null && o.frame < 0);
+      return { orf: o, sNt, eNt, rev, synGene: null };
+    });
+
+  if (!syn) {
+    return { hasSynteny: false, displayOrfs: rawOrfs, geneProducts: [] };
+  }
+
+  const ref = _ctx.syntenyRefs[syn.reference] || null;
+  const cdsList = (ref && ref.cds) || [];
+  const orfByName = new Map(rawOrfs.map(it => [it.orf.name, it]));
+  const geneProducts = [];
+
+  (syn.hits || []).forEach(hit => {
+    const cds = (hit.cds_index != null && cdsList[hit.cds_index]) ? cdsList[hit.cds_index] : null;
+    const product = (cds && cds.product) || hit.product || '';
+    const geneInfo = {
+      product,
+      shortLabel: _shortSyntenyLabel(product),
+      reference: syn.reference || '',
+      organism: (ref && ref.organism) || '',
+      proteinId: (cds && cds.protein_id) || '',
+      pident: hit.pident,
+      qCov: hit.q_cov,
+      sCov: hit.s_cov,
+      bitScore: hit.bit_score || 0,
+    };
+    if (product && !_UNINFORMATIVE_PROD_RE.test(product) && !/^\d+$/.test(product.trim())) {
+      if (!geneProducts.includes(product)) geneProducts.push(product);
+    }
+
+    // 1) Exact match by ORF name
+    let target = hit.orf_name ? orfByName.get(hit.orf_name) : null;
+    // 2) Fallback by coordinate overlap with hit.orf_nt
+    if (!target && Array.isArray(hit.orf_nt) && hit.orf_nt.length === 2) {
+      const hs = Math.min(hit.orf_nt[0], hit.orf_nt[1]);
+      const he = Math.max(hit.orf_nt[0], hit.orf_nt[1]);
+      let bestOv = 0;
+      rawOrfs.forEach(it => {
+        const ov = Math.min(he, it.eNt) - Math.max(hs, it.sNt);
+        if (ov > bestOv) { bestOv = ov; target = it; }
+      });
+      // 3) Synthesize a lightweight ORF entry if the hit wasn't in seq.orfs
+      if (!target && he > hs) {
+        const strand = hit.orf_name && hit.orf_name.endsWith('-') ? '-' : '+';
+        const synth = {
+          orf: {
+            name: hit.orf_name || `synteny_${hs}_${he}`,
+            start_position: hs + 1,
+            stop_position: he,
+            strand,
+            length_aa: Math.floor((he - hs) / 3),
+            domains: [],
+          },
+          sNt: Math.max(0, hs),
+          eNt: Math.min(seqLen, he),
+          rev: strand === '-',
+          synGene: null,
+        };
+        rawOrfs.push(synth);
+        target = synth;
+      }
+    }
+    if (target) {
+      if (!target.synGene || geneInfo.bitScore > target.synGene.bitScore) {
+        target.synGene = geneInfo;
+      }
+    }
+  });
+
+  // Suppress unannotated shadow ORFs that heavily overlap (>55%) a synteny-confirmed gene
+  const synItems = rawOrfs.filter(it => it.synGene);
+  const displayOrfs = rawOrfs.filter(it => {
+    if (it.synGene || (it.orf.domains || []).length > 0) return true;
+    const len = Math.max(1, it.eNt - it.sNt);
+    return !synItems.some(si => {
+      const ov = Math.min(it.eNt, si.eNt) - Math.max(it.sNt, si.sNt);
+      return ov > 0 && ov / Math.min(len, Math.max(1, si.eNt - si.sNt)) > 0.55;
+    });
+  });
+
+  return { hasSynteny: synItems.length > 0, displayOrfs, geneProducts };
+}
+
+function _niceCapNt(valNt) {
+  const kb = valNt / 1000;
+  const stops = [5, 10, 15, 20, 25, 30, 40, 50];
+  for (const s of stops) {
+    if (s >= kb) return s * 1000;
+  }
+  return Math.ceil(kb / 10) * 10000;
+}
+
+function _makeGenomeMapper(rows, usableW, scaleMode) {
+  const lens = rows.map(r => Math.max(1, r.best?.length || 1)).sort((a, b) => a - b);
+  const maxLen = Math.max(500, lens[lens.length - 1] || 500);
+
+  if (scaleMode === 'fit') {
+    return {
+      hasBreak: false, capLen: maxLen, maxLen, linearW: usableW, breakX: 0,
+      mapNt: (nt, seqLen) => (Math.max(0, Math.min(seqLen, nt)) / Math.max(1, seqLen)) * usableW,
+    };
+  }
+
+  // Detect mixed normal + giant genomes for Smart kb mode
+  const p80 = lens[Math.min(lens.length - 1, Math.floor(lens.length * 0.80))] || maxLen;
+  const shouldBreak = scaleMode === 'smart' && lens.length >= 3 && maxLen > 25000 && maxLen > p80 * 2.5;
+
+  if (!shouldBreak) {
+    return {
+      hasBreak: false, capLen: maxLen, maxLen, linearW: usableW, breakX: 0,
+      mapNt: (nt) => (Math.max(0, nt) / maxLen) * usableW,
+    };
+  }
+
+  const capLen = Math.min(maxLen * 0.45, _niceCapNt(Math.max(p80 * 1.15, 10000)));
+  const breakGap = 12;
+  const linearW = Math.round((usableW - breakGap) * 0.68);
+  const compW = usableW - linearW - breakGap;
+  const breakX = linearW + breakGap / 2;
+  const logDen = Math.log10(maxLen / capLen);
+
+  return {
+    hasBreak: true,
+    capLen,
+    maxLen,
+    linearW,
+    breakX,
+    mapNt: (nt) => {
+      const clamped = Math.max(0, nt);
+      if (clamped <= capLen) {
+        return (clamped / capLen) * linearW;
+      }
+      const frac = logDen > 0 ? Math.log10(clamped / capLen) / logDen : 1;
+      return linearW + breakGap + Math.min(1, frac) * compW;
+    },
+  };
+}
+
+function _fmtKb(nt) {
+  if (nt >= 100000) return (nt / 1000).toFixed(0) + ' kb';
+  if (nt >= 1000) return (nt / 1000).toFixed(1) + ' kb';
+  return nt + ' nt';
+}
+
 function _niceScaleKb(maxLenNt) {
-  const target = (maxLenNt / 1000) * 0.22;
-  const steps = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+  const target = (maxLenNt / 1000) * 0.24;
+  const steps = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
   let best = steps[0];
   for (const s of steps) {
-    if (s <= target * 1.4) best = s;
+    if (s <= target * 1.45) best = s;
   }
   return best;
 }
@@ -1810,12 +2130,17 @@ function _maxVqOf(items) {
 function _rowTooltip(r) {
   const esc = VQ.esc;
   const seq = r.best;
+  const synInfo = _syntenyInfoForSeq(seq);
+  const synSummary = synInfo.geneProducts.length
+    ? synInfo.geneProducts.slice(0, 5).join(', ') + (synInfo.geneProducts.length > 5 ? ` (+${synInfo.geneProducts.length - 5} more)` : '')
+    : '';
   return `
     <div class="vq-tooltip__title">${esc(r.label)}</div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Taxonomy</span><span>${esc(r.tax.genome)} · ${esc(r.tax.family)} · ${esc(r.tax.genus)}</span></div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Contigs</span><span>${r.nContigs}${_ctx.multi ? ` across ${r.quant.nSamples} sample${r.quant.nSamples > 1 ? 's' : ''}` : ''}</span></div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best VQ-score</span><span>${r.bestVq != null ? r.bestVq : '—'}</span></div>
-    <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best contig</span><span>${esc(seq.id)} (${VQ.fmtNum(seq.length)} nt)</span></div>
+    <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best contig</span><span>${esc(seq.id)} (${VQ.fmtNum(seq.length)} nt · ${(seq.orfs || []).length} ORFs)</span></div>
+    ${synSummary ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">Synteny genes</span><span>${esc(synSummary)}</span></div>` : ''}
     ${_ctx.hasQuant ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">${_st.metric.toUpperCase()}</span><span>${_fmtQuant(r.metricVal)}</span></div>` : ''}
     <div class="vq-tooltip__hint">Click to inspect best-VQ contig in Sequence Viewer</div>
   `;
@@ -1852,18 +2177,26 @@ function _quantTooltipCell(r, sampleName, b, activeVal) {
   `;
 }
 
-function _orfTooltip(r, seq, orf, cat) {
+function _orfTooltip(r, seq, orf, cat, synGene) {
   const esc = VQ.esc;
   const doms = _collapseDomains(orf.domains || []);
+  const synHtml = synGene
+    ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">Synteny gene</span><span>${esc(synGene.product || 'matched CDS')}${synGene.pident != null ? ` (${Number(synGene.pident).toFixed(1)}% id)` : ''}</span></div>
+       ${synGene.reference ? `<div class="vq-tooltip__row"><span class="vq-tooltip__key">Reference</span><span>${esc(synGene.reference)}${synGene.organism ? ` · ${esc(synGene.organism)}` : ''}</span></div>` : ''}`
+    : '';
   const domHtml = doms.length
     ? doms.slice(0, 4).map(d =>
         `<div class="vq-tooltip__row"><span class="vq-tooltip__key">${esc(d.database || 'HMM')}</span><span>${esc(d.description || d.target || '—')} (${d.start}–${d.stop} aa)</span></div>`
       ).join('')
-    : '<div class="vq-tooltip__row"><span class="vq-tooltip__key">Domains</span><span>None detected</span></div>';
+    : (!synGene ? '<div class="vq-tooltip__row"><span class="vq-tooltip__key">Annotation</span><span>Hypothetical / unannotated</span></div>' : '');
+  const titleTag = synGene && synGene.shortLabel
+    ? `${synGene.shortLabel} (${ORF_CAT[cat].label})`
+    : `${ORF_CAT[cat].label} ORF`;
   return `
-    <div class="vq-tooltip__title">${esc(seq.id)} · ${esc(ORF_CAT[cat].label)} ORF</div>
+    <div class="vq-tooltip__title">${esc(seq.id)} · ${esc(titleTag)}</div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Coords</span><span>${VQ.fmtNum(orf.start_position)}–${VQ.fmtNum(orf.stop_position)} nt (${orf.strand || '+'}, ${orf.length_aa || '?'} aa)</span></div>
     <div class="vq-tooltip__row"><span class="vq-tooltip__key">Best VQ</span><span>${r.bestVq != null ? r.bestVq : '—'}</span></div>
+    ${synHtml}
     ${domHtml}
     <div class="vq-tooltip__hint">Click to inspect contig in Sequence Viewer</div>
   `;
@@ -1873,7 +2206,7 @@ function _orfTooltip(r, seq, orf, cat) {
 
 function _buildCsv(rows) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const baseCols = ['group', 'genome_class', 'phylum', 'order', 'family', 'genus', 'species', 'n_contigs', 'best_vq_score', 'best_contig_id', 'best_contig_length_nt', 'n_orfs', 'n_hmm_domains'];
+  const baseCols = ['group', 'genome_class', 'phylum', 'order', 'family', 'genus', 'species', 'n_contigs', 'best_vq_score', 'best_contig_id', 'best_contig_length_nt', 'n_orfs', 'n_hmm_domains', 'synteny_genes'];
   const quantCols = _ctx.multi
     ? _ctx.samples.map(s => `${s.name}_${_st.metric}`)
     : ['rpm', 'tpm', 'reads'];
@@ -1883,9 +2216,10 @@ function _buildCsv(rows) {
     const seq = r.best;
     const nOrfs = (seq?.orfs || []).length;
     const nDoms = (seq?.orfs || []).reduce((acc, o) => acc + (o.domains || []).length, 0);
+    const synGenes = _syntenyInfoForSeq(seq).geneProducts.join('; ');
     const base = [
       r.label, r.tax.genome, r.tax.phylum, r.tax.order, r.tax.family, r.tax.genus, r.tax.species,
-      r.nContigs, r.bestVq ?? '', seq?.id || '', seq?.length || '', nOrfs, nDoms,
+      r.nContigs, r.bestVq ?? '', seq?.id || '', seq?.length || '', nOrfs, nDoms, synGenes,
     ];
     const qVals = _ctx.multi
       ? _ctx.samples.map(s => {

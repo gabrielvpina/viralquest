@@ -325,6 +325,15 @@ def build_report_data(
         if (q.get("eve_result") or {}).get("hits"):
             eve_flagged += 1
 
+    # Collect per-sample synteny reference CDS metadata so Taxonomy can always
+    # resolve gene products revealed by per-sample synteny (even with --no-synteny).
+    synteny_refs: dict[str, dict] = {}
+    for s in samples:
+        syn = s.report.get("synteny") or {}
+        for acc, ref in (syn.get("references") or {}).items():
+            if acc and acc not in synteny_refs and isinstance(ref, dict):
+                synteny_refs[acc] = ref
+
     return {
         "meta": {
             "dataset":            dataset,
@@ -338,7 +347,8 @@ def build_report_data(
         "clusters":     clusters,
         "has_clusters": bool(clusters),
         # Cross-sample synteny (report_synteny.py); sequences carry `general_synteny`.
-        "general_synteny": general_synteny,
+        "general_synteny":    general_synteny,
+        "synteny_references": synteny_refs,
         "has_eve":      eve_flagged > 0,
         "eve_genomes":  eve_genomes,
     }

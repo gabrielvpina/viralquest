@@ -261,6 +261,27 @@ def test_taxonomy_tab_in_consolidated_report(results_root):
     assert "vqInitTaxonomy(VQ_REPORT, { multi: true })" in html
     assert ".tax-atlas-svg" in html
     assert "tax-groupby" in html and "tax-metric" in html
+    assert 'data-scale="smart"' in html and 'data-scale="linear"' in html and 'data-scale="fit"' in html
+    assert "_syntenyInfoForSeq" in html
+
+
+def test_build_report_data_collects_synteny_references(tmp_path):
+    rep = _report([_seq("k141_1")])
+    rep["synteny"] = {
+        "references": {
+            "NC_099001.1": {
+                "accession": "NC_099001.1",
+                "organism": "Test giant virus",
+                "length": 150000,
+                "cds": [{"product": "major capsid protein", "start": 1000, "end": 2500, "strand": "+"}],
+            }
+        },
+        "clusters": [],
+    }
+    _write_sample(tmp_path, "giant", rep)
+    data = build_report_data(load_samples(tmp_path))
+    assert "NC_099001.1" in data["synteny_references"]
+    assert data["synteny_references"]["NC_099001.1"]["cds"][0]["product"] == "major capsid protein"
 
 
 def test_taxonomy_tab_has_a_single_source():
