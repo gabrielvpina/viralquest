@@ -38,6 +38,8 @@
               id="tab-clusters" aria-controls="section-clusters" aria-selected="false" tabindex="-1">General Clusters</button>
       <button class="vq-nav__tab" data-section="synteny" role="tab"
               id="tab-synteny" aria-controls="section-synteny" aria-selected="false" tabindex="-1">General Synteny</button>
+      <button class="vq-nav__tab" data-section="taxonomy" role="tab"
+              id="tab-taxonomy" aria-controls="section-taxonomy" aria-selected="false" tabindex="-1">Taxonomy</button>
       <button class="vq-nav__tab" data-section="viewer" role="tab"
               id="tab-viewer" aria-controls="section-viewer" aria-selected="false" tabindex="-1">Sequence Viewer</button>
       <button class="vq-nav__tab" data-section="quant" role="tab"
@@ -60,6 +62,7 @@
     <section class="vq-section"        id="section-virome"   role="tabpanel" aria-labelledby="tab-virome"   hidden></section>
     <section class="vq-section"        id="section-clusters" role="tabpanel" aria-labelledby="tab-clusters" hidden></section>
     <section class="vq-section"        id="section-synteny"  role="tabpanel" aria-labelledby="tab-synteny"  hidden></section>
+    <section class="vq-section"        id="section-taxonomy" role="tabpanel" aria-labelledby="tab-taxonomy" hidden></section>
     <section class="vq-section"        id="section-viewer"   role="tabpanel" aria-labelledby="tab-viewer"   hidden></section>
     <section class="vq-section"        id="section-quant"    role="tabpanel" aria-labelledby="tab-quant"    hidden></section>
     <section class="vq-section"        id="section-eve"      role="tabpanel" aria-labelledby="tab-eve"      hidden></section>
@@ -94,6 +97,7 @@
   <script>{{VQ_VIRUSES_REPORT}}</script>
   <script>{{VQ_QUANT}}</script>
   <script>{{VQ_SYNTENY}}</script>
+  <script>{{VQ_TAXONOMY}}</script>
   <script>{{VQ_EVE}}</script>
 
   <!-- ── Shell controller ───────────────────────────────────── -->
@@ -177,6 +181,7 @@
       vqInitSynteny(VQ_REPORT, 'section-synteny', {
         data: VQ_REPORT.general_synteny, synKey: 'general_synteny', idKey: 'gid', general: true });
     }
+    vqInitTaxonomy(VQ_REPORT, { multi: true });
     vqInitEve(VQ_REPORT);
 
   })();

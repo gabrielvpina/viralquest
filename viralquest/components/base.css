@@ -3521,3 +3521,117 @@ body {
   border-radius: 2px;
   flex-shrink: 0;
 }
+
+/* ============================================================
+   Taxonomy tab
+   ============================================================ */
+
+.vq-chart-card.tax-controls { padding: 0; }
+.tax-controls__head {
+  align-items: center;
+  gap: 10px 16px;
+}
+.tax-controls__head-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.tax-controls__readout {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--vq-text-2);
+  white-space: nowrap;
+}
+.tax-controls__readout.is-filtered {
+  border-color: var(--vq-accent);
+  background: var(--vq-accent-subtle);
+  color: var(--vq-accent-dark);
+}
+.tax-controls__reset:disabled {
+  opacity: .45;
+  cursor: default;
+  pointer-events: none;
+}
+
+.tax-controls__body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tax-controls__primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px 14px;
+}
+.tax-ctrl-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  border-radius: var(--vq-radius-sm);
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface-2);
+}
+.tax-ctrl-box .vq-toggle {
+  align-self: flex-start;
+}
+.tax-ctrl-box .vq-toggle__btn:disabled {
+  opacity: .38;
+  cursor: not-allowed;
+}
+
+.tax-controls__filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vq-border);
+}
+.tax-select,
+.tax-input {
+  width: 100%;
+  min-width: 0;
+}
+.tax-filter-field.is-active .vq-filter-field__label {
+  color: var(--vq-accent-dark);
+}
+.tax-filter-field.is-active .tax-select,
+.tax-filter-field.is-active .tax-input {
+  border-color: var(--vq-accent);
+  color: var(--vq-accent-dark);
+  font-weight: 500;
+}
+
+.tax-atlas-body {
+  padding: 14px 16px 16px !important;
+  justify-content: flex-start !important;
+}
+.tax-atlas-wrap {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.tax-atlas-svg .tax-ribbon {
+  transition: opacity .14s ease;
+}
+.tax-atlas-svg .tax-ribbon:hover {
+  opacity: .72;
+}
+.tax-atlas-svg .tax-row-label:hover rect {
+  fill: var(--vq-accent-subtle);
+}
+.tax-atlas-svg .tax-row-label:hover text:first-of-type {
+  fill: var(--vq-accent-dark);
+}
+

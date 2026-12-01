@@ -253,6 +253,24 @@ def test_virome_tab_has_a_single_source():
     assert not (Path(rb._COMPONENTS) / "section_viruses.js").exists()
 
 
+def test_taxonomy_tab_in_consolidated_report(results_root):
+    data = build_report_data(load_samples(results_root))
+    html = _render_template(data, d3_js=STUB_D3)
+    assert 'data-section="taxonomy"' in html and 'id="section-taxonomy"' in html
+    assert "window.vqInitTaxonomy = vqInitTaxonomy" in html
+    assert "vqInitTaxonomy(VQ_REPORT, { multi: true })" in html
+    assert ".tax-atlas-svg" in html
+    assert "tax-groupby" in html and "tax-metric" in html
+
+
+def test_taxonomy_tab_has_a_single_source():
+    """The consolidated report inlines the per-sample report's section_taxonomy.js."""
+    from pathlib import Path
+    import viralquest.report_builder as rb
+    assert (rb._SAMPLE_COMPONENTS / "section_taxonomy.js").is_file()
+    assert not (Path(rb._COMPONENTS) / "section_taxonomy.js").exists()
+
+
 def test_export_helpers_identical_in_both_reports():
     """Overview helpers are copied into components-report/export.js — keep them in sync."""
     from pathlib import Path

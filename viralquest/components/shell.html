@@ -205,7 +205,7 @@
     vqInitClusters(VQ_REPORT.clusters || []);
     vqInitViewer(VQ_REPORT.sequences || [], null, VQ_REPORT.clusters || []);
     vqInitSynteny(VQ_REPORT);
-    vqInitTaxonomy(VQ_REPORT._taxonomy_tree || null, VQ_REPORT.sequences || []);
+    vqInitTaxonomy(VQ_REPORT);
     if (VQ_REPORT.salmon_quant) {
       vqInitSalmon(VQ_REPORT.salmon_quant, VQ_REPORT.clusters || []);
     }
