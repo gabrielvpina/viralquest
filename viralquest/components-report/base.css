@@ -3750,3 +3750,79 @@ body {
 .vq-comp-strip__legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--vq-text-2); }
 .vq-comp-strip__item { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
 .vq-comp-strip__dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+
+/* ── RNA Quantification · libraries / landscape / detail layout ───────── */
+/* Long card subtitles wrap instead of being clipped with no way to read them. */
+#section-quant .vq-chart-card__sub { white-space: normal; overflow: visible; text-overflow: clip; text-wrap: pretty; }
+/* Pair of charts: no fixed 460 px minimum that overflows phones. */
+.qt-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+/* Table headers follow their column: `.vq-table th { text-align: left }`
+   (0,1,1) outranks `.vq-vt-num { text-align: right }` (0,1,0), so numeric
+   headers sat left while their values sat right. */
+#section-quant .vq-table th.vq-vt-num { text-align: right; }
+#section-quant .vq-table th, #section-quant .vq-table td { vertical-align: middle; }
+/* Lollipop + table side by side only when both fit; stacked below 1180 px
+   (the 8-column table otherwise squeezes the chart or scrolls). */
+.qt-focus__grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1180px) { .qt-focus__grid { grid-template-columns: minmax(0, 3fr) minmax(400px, 2fr); } }
+#section-quant .vq-stat-chip__sub { white-space: normal; overflow: visible; text-overflow: clip; }
+.qt-focus__table { max-height: 460px; }
+.qt-controls__label--gap { margin-left: 8px; }
+.qt-controls__hint--block { margin: 8px 0 0; }
+.qt-target__select { flex: 1 1 280px; }
+@media (max-width: 640px) {
+  .qt-target__search { width: 100%; }
+  .qt-controls__label--gap { margin-left: 0; }
+}
+
+/* Support / coverage markers */
+.qt-lollipop__dot--low { fill: var(--vq-surface); stroke: var(--vq-accent); stroke-width: 2; }
+.qt-legend-row { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 0 0 52px;
+                 font-size: 11px; color: var(--vq-text-3); }
+.qt-legend-row > span { display: inline-flex; align-items: center; gap: 5px; }
+.qt-low-tag { display: inline-block; padding: 0 5px; margin-left: 3px; border-radius: 8px; font-size: 9.5px;
+              font-weight: 700; line-height: 15px; letter-spacing: .02em; vertical-align: 1px;
+              background: color-mix(in srgb, var(--vq-warning) 16%, transparent); color: #8a5a06;
+              border: 1px solid color-mix(in srgb, var(--vq-warning) 45%, transparent); font-family: var(--vq-font); }
+tr.qt-low td { color: var(--vq-text-2); }
+.qt-contigs-wrap tbody tr:focus-visible { outline: 2px solid var(--vq-accent); outline-offset: -2px; }
+
+/* Libraries card */
+.qt-lib-wrap { max-height: 640px; }
+#qt-drill, #qt-landscape { scroll-margin-top: calc(var(--vq-nav-h) + 12px); }
+.qt-lib__barcol { min-width: 190px; white-space: nowrap; }
+.qt-lib__bar { display: inline-block; width: 120px; height: 8px; border-radius: 4px; vertical-align: middle;
+               background: var(--vq-c-track); overflow: hidden; margin-right: 8px; }
+.qt-lib__bar > span { display: block; height: 100%; background: var(--vq-accent); border-radius: 4px; }
+.qt-lib__val { font-family: var(--vq-font-mono); font-size: 11px; font-weight: 600; }
+
+/* Composition with a single part collapses to a sentence */
+.qt-single { font-size: 12.5px; color: var(--vq-text-2); padding: 2px 0; }
+.qt-card--single .qt-legend { display: none; }
+
+/* Heatmap: rows are links into section 3; advanced options folded */
+.qt-hm-lbl--link { cursor: pointer; }
+.qt-hm-lbl--link:hover, .qt-hm-lbl--link:focus-visible { fill: var(--vq-accent-dark); text-decoration: underline; outline: none; }
+.qt-hm-rowsel { fill: var(--vq-accent-subtle); stroke: var(--vq-accent); stroke-width: 1; }
+.qt-hm-more { border-top: 1px dashed var(--vq-border); padding-top: 8px; }
+.qt-hm-more > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--vq-text-2); width: max-content;
+                        list-style: none; display: inline-flex; gap: 8px; align-items: baseline; }
+.qt-hm-more > summary::-webkit-details-marker { display: none; }
+.qt-hm-more > summary::before { content: '▸'; transition: transform .15s ease; }
+.qt-hm-more[open] > summary::before { transform: rotate(90deg); }
+.qt-hm-more > summary:focus-visible { outline: 2px solid var(--vq-accent); outline-offset: 2px; border-radius: 4px; }
+.qt-hm-more__hint { font-weight: 400; color: var(--vq-text-3); font-size: 11px; }
+.qt-hm-more[open] > .qt-hm-controls__row { margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { .qt-hm-more > summary::before { transition: none; } }
+
+/* Sticky context bar for the drill-down */
+.qt-ctx { position: sticky; top: calc(var(--vq-nav-h) + 6px); z-index: 30; display: none;
+          align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 14px;
+          background: color-mix(in srgb, var(--vq-surface) 92%, transparent);
+          backdrop-filter: blur(6px); border: 1px solid var(--vq-accent); border-radius: var(--vq-radius-lg);
+          box-shadow: var(--vq-shadow-sm); }
+.qt-ctx.is-on { display: flex; }
+.qt-ctx__k { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--vq-text-3); }
+.qt-ctx__name { font-weight: 700; font-style: italic; color: var(--vq-text); min-width: 0; overflow-wrap: anywhere; }
+.qt-ctx__meta { font-size: 11.5px; color: var(--vq-text-3); }
+.qt-ctx__up { margin-left: auto; }
