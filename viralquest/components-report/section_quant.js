@@ -5,11 +5,18 @@
 
 /* ============================================================
    section_quant.js — Section 4: RNA Quantification
-   Target-centred: pick one species, family or cross-sample cluster at
-   the top; every card below describes that target only — its load in
-   each sample, its share of the sample's virome, its level against the
-   host housekeeping baseline, what it is made of, its contigs and the
-   viruses that co-occur with it.
+   Three steps, from the whole dataset down to one virus:
+     1 · Libraries — depth, mapping rate and viral load of each library
+         (are the samples comparable?).
+     2 · Abundance landscape — every virus × every sample heatmap; a row
+         click (or Enter) makes it the target of step 3.
+     3 · One virus in detail — pick a species, family or cross-sample
+         cluster; every card describes that target only: its load in each
+         sample (low-support detections, < _LOW_READS reads, flagged), its
+         share of the sample's virome, its level against the host
+         housekeeping baseline, what it is made of, its contigs (depth and
+         breadth of coverage) and the viruses that co-occur with it.  A
+         sticky bar keeps the target in view while these cards scroll.
 
    Metrics.  Each sample's Salmon index holds that sample's own contigs
    (plus the housekeeping panels / transcriptome), so TPM shares a
@@ -36,6 +43,8 @@ const _PART_COLORS = [
 const _OTHER_COLOR = '#cbd5e1';
 const _TOP_PARTS = 10;
 const _NO_HIT = 'No BLASTx hit';
+const _LOW_READS = 10;       // fewer reads than this in a sample = low support
+const _int = v => (v == null || isNaN(v)) ? '—' : Math.round(v).toLocaleString('en-US');
 
 let _S = { group: 'species', metric: 'rpm', target: null, q: '', pendingCluster: null };
 let _samples  = [];          // [{name, input, mapped, rate, hkMed, viralReads, salmon}]
@@ -48,7 +57,7 @@ let _kingdoms = [];          // conserved housekeeping kingdoms present in any s
 let _hm = {                  // heatmap card — independent of the target picker
   level: 'species', filter: 'all', q: '', metric: 'rpm', scale: 'log', sort: 'mean',
   top: 40, values: true, ref: false, refN: 5, cons: false,
-  palSeq: 'viridis', palDiv: 'rdbu', reverse: false,
+  palSeq: 'blues', palDiv: 'rdbu', reverse: false,
 };
 
 function vqInitQuant(clusters, samples) {
@@ -94,6 +103,8 @@ function vqInitQuant(clusters, samples) {
         family:  q.taxonomy?.family || 'Unclassified',
         nov:     NOV ? NOV.tier(q) : null,
         cluster: clusterOf.get(q.gid) || null,
+        depth:   q.coverage?.mean_depth ?? null,
+        breadth: q.coverage?.breadth_1x ?? null,     // 0–1, fraction of the contig at ≥1×
       };
     });
 
@@ -114,6 +125,119 @@ function vqInitQuant(clusters, samples) {
     </div>
 
     <div class="vq-stats-page">
+      <section class="vq-group">
+        <div class="vq-group__head">
+          <h3 class="vq-group__title">1 · Libraries</h3>
+          <span class="vq-group__hint">are the samples comparable, and how much of each library is viral?</span>
+        </div>
+        <div class="vq-chart-card" id="qt-lib-card" style="min-height:auto">
+          <div class="vq-chart-card__head">
+            <div>
+              <div class="vq-chart-card__title">Sequencing depth &amp; viral load per library</div>
+              <div class="vq-chart-card__sub qt-sub-wrap" id="qt-lib-sub"></div>
+            </div>
+            <button class="vq-btn vq-btn--sm" id="qt-lib-csv" type="button"
+                    title="Download the per-library values as CSV">Export CSV</button>
+          </div>
+          <div class="vq-chart-card__body" style="justify-content:flex-start">
+            <div class="vq-vt-wrap qt-lib-wrap" id="qt-lib"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="vq-group" id="qt-landscape">
+        <div class="vq-group__head">
+          <h3 class="vq-group__title">2 · Abundance landscape</h3>
+          <span class="vq-group__hint">every virus × every sample · click a row to inspect it in section 3</span>
+        </div>
+        <div class="vq-chart-card qt-hm-card" id="qt-hm-card" style="min-height:auto">
+          <div class="vq-chart-card__head">
+            <div>
+              <div class="vq-chart-card__title">Abundance Heatmap</div>
+              <div class="vq-chart-card__sub qt-sub-wrap" id="qt-hm-sub"></div>
+            </div>
+            <div class="vq-section-actions">
+              <button class="vq-btn vq-btn--sm vq-btn--ghost" id="qt-hm-png" type="button">PNG</button>
+              <button class="vq-btn vq-btn--sm vq-btn--ghost" id="qt-hm-svg" type="button">SVG</button>
+              <button class="vq-btn vq-btn--sm" id="qt-hm-csv" type="button" title="Download the rows shown as CSV">Export CSV</button>
+            </div>
+          </div>
+
+          <div class="qt-hm-controls">
+            <div class="qt-hm-controls__row">
+              <span class="qt-controls__label">Rows</span>
+              <div class="vq-toggle" id="qt-hm-level" role="tablist" aria-label="Row level">
+                <button class="vq-toggle__btn" type="button" data-level="family">Family</button>
+                <button class="vq-toggle__btn active" type="button" data-level="species">Species</button>
+                ${hasClu ? `<button class="vq-toggle__btn" type="button" data-level="cluster">Cluster</button>` : ''}
+                <button class="vq-toggle__btn" type="button" data-level="contig">Contig</button>
+              </div>
+              <span class="qt-controls__label">Filter</span>
+              <select class="vq-select qt-hm-filter" id="qt-hm-filter" aria-label="Restrict to"></select>
+              <input class="vq-input vq-input--sm qt-hm-search" type="search" id="qt-hm-search"
+                     placeholder="Search rows…" aria-label="Search rows">
+            </div>
+            <div class="qt-hm-controls__row">
+              <span class="qt-controls__label">Metric</span>
+              <div class="vq-toggle" id="qt-hm-metric" role="tablist" aria-label="Heatmap metric">
+                <button class="vq-toggle__btn active" type="button" data-metric="rpm">RPM</button>
+                ${hasHk ? `<button class="vq-toggle__btn" type="button" data-metric="hk">× HK</button>` : ''}
+                <button class="vq-toggle__btn" type="button" data-metric="tpm">TPM</button>
+              </div>
+              <div class="vq-toggle" id="qt-hm-scale" role="tablist" aria-label="Colour scale">
+                <button class="vq-toggle__btn active" type="button" data-scale="log">Log</button>
+                <button class="vq-toggle__btn" type="button" data-scale="z">Row z-score</button>
+              </div>
+              <label class="qt-hm-check">Sort
+                <select class="vq-select" id="qt-hm-sort">
+                  <option value="mean">Mean abundance</option>
+                  <option value="prev">Prevalence</option>
+                  <option value="name">Name</option>
+                </select>
+              </label>
+              <label class="qt-hm-check">Show
+                <select class="vq-select" id="qt-hm-top">
+                  <option value="20">Top 20</option>
+                  <option value="40" selected>Top 40</option>
+                  <option value="100">Top 100</option>
+                  <option value="0">All</option>
+                </select>
+              </label>
+              <label class="qt-hm-check"><input type="checkbox" id="qt-hm-vals" checked> Values</label>
+            </div>
+            <details class="qt-hm-more" id="qt-hm-more">
+            <summary>Display options <span class="qt-hm-more__hint">colours${_hkGenes.length || _kingdoms.length ? ' · host reference rows' : ''}</span></summary>
+            <div class="qt-hm-controls__row">
+              <span class="qt-controls__label">Colours</span>
+              <select class="vq-select qt-hm-pal" id="qt-hm-pal" aria-label="Colour scheme"></select>
+              <span class="qt-hm-swatch" id="qt-hm-swatch" aria-hidden="true"></span>
+              <label class="qt-hm-check"><input type="checkbox" id="qt-hm-rev"> Reverse</label>
+              <span class="qt-controls__hint" id="qt-hm-palhint"></span>
+            </div>
+            ${_hkGenes.length || _kingdoms.length ? `
+            <div class="qt-hm-controls__row">
+              <span class="qt-controls__label">Add</span>
+              ${_hkGenes.length ? `
+              <label class="qt-hm-check"><input type="checkbox" id="qt-hm-ref"> Reference genes</label>
+              <select class="vq-select" id="qt-hm-refn" aria-label="How many reference genes">
+                <option value="5">top 5</option><option value="10">top 10</option>
+                <option value="0">all ${_hkGenes.length}</option>
+              </select>` : ''}
+              ${_kingdoms.length ? `<label class="qt-hm-check"><input type="checkbox" id="qt-hm-cons"> Conserved housekeeping (kingdom totals)</label>` : ''}
+              <span class="qt-controls__hint" id="qt-hm-addhint">host rows carry TPM only — shown with × HK or TPM</span>
+            </div>` : ''}
+            </details>
+          </div>
+
+          <div class="vq-chart-card__body qt-scroll" id="qt-hm"></div>
+        </div>
+      </section>
+
+      <section class="vq-group" id="qt-drill">
+        <div class="vq-group__head">
+          <h3 class="vq-group__title">3 · One virus in detail</h3>
+          <span class="vq-group__hint">choose a species, family or cluster — every card below follows it</span>
+        </div>
       <div class="vq-chart-card qt-target" style="min-height:auto">
         <div class="qt-target__row">
           <span class="qt-controls__label">Target</span>
@@ -125,20 +249,19 @@ function vqInitQuant(clusters, samples) {
           <input class="vq-input vq-input--sm qt-target__search" type="search" id="qt-search"
                  placeholder="Search…" aria-label="Search targets">
           <select class="vq-select qt-target__select" id="qt-select" aria-label="Target"></select>
-          <button class="vq-btn vq-btn--sm vq-btn--ghost" type="button" id="qt-prev" title="Previous target">‹</button>
-          <button class="vq-btn vq-btn--sm vq-btn--ghost" type="button" id="qt-next" title="Next target">›</button>
-        </div>
-        <div class="qt-target__row">
-          <span class="qt-controls__label">Metric</span>
+          <button class="vq-btn vq-btn--sm vq-btn--ghost" type="button" id="qt-prev" title="Previous target" aria-label="Previous target">‹</button>
+          <button class="vq-btn vq-btn--sm vq-btn--ghost" type="button" id="qt-next" title="Next target" aria-label="Next target">›</button>
+          <span class="qt-controls__label qt-controls__label--gap">Metric</span>
           <div class="vq-toggle" id="qt-metric" role="tablist" aria-label="Abundance metric">
             <button class="vq-toggle__btn active" type="button" data-metric="rpm">RPM</button>
             ${hasHk ? `<button class="vq-toggle__btn" type="button" data-metric="hk">× HK</button>` : ''}
             <button class="vq-toggle__btn" type="button" data-metric="tpm">TPM</button>
           </div>
-          <span class="qt-controls__hint" id="qt-metric-hint"></span>
         </div>
+        <div class="qt-controls__hint qt-controls__hint--block" id="qt-metric-hint"></div>
         <div class="qt-target__head" id="qt-head"></div>
       </div>
+      <div class="qt-ctx" id="qt-ctx" aria-hidden="true"></div>
 
       <div class="vq-stats-row vq-stats-row--top" id="qt-kpis"></div>
 
@@ -157,7 +280,14 @@ function vqInitQuant(clusters, samples) {
                     title="Download the per-sample values of the target as CSV">Export CSV</button>
           </div>
           <div class="qt-focus__grid">
-            <div class="qt-scroll" id="qt-load"></div>
+            <div>
+              <div class="qt-scroll" id="qt-load"></div>
+              <div class="qt-legend-row">
+                <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" class="qt-lollipop__dot"/></svg> detected</span>
+                <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" class="qt-lollipop__dot qt-lollipop__dot--low"/></svg> low support (&lt; ${_LOW_READS} reads)</span>
+                <span>— not detected</span>
+              </div>
+            </div>
             <div class="vq-vt-wrap qt-focus__table" id="qt-load-table"></div>
           </div>
         </div>
@@ -240,89 +370,6 @@ function vqInitQuant(clusters, samples) {
         </div>
       </section>` : ''}
 
-      <section class="vq-group">
-        <div class="vq-group__head">
-          <h3 class="vq-group__title">Explore</h3>
-          <span class="vq-group__hint">independent of the target above — every viral contig with Salmon estimates, filtered and grouped here</span>
-        </div>
-        <div class="vq-chart-card qt-hm-card" id="qt-hm-card" style="min-height:auto">
-          <div class="vq-chart-card__head">
-            <div>
-              <div class="vq-chart-card__title">Abundance Heatmap</div>
-              <div class="vq-chart-card__sub" id="qt-hm-sub"></div>
-            </div>
-            <div class="vq-section-actions">
-              <button class="vq-btn vq-btn--sm vq-btn--ghost" id="qt-hm-png" type="button">PNG</button>
-              <button class="vq-btn vq-btn--sm vq-btn--ghost" id="qt-hm-svg" type="button">SVG</button>
-              <button class="vq-btn vq-btn--sm" id="qt-hm-csv" type="button" title="Download the rows shown as CSV">Export CSV</button>
-            </div>
-          </div>
-
-          <div class="qt-hm-controls">
-            <div class="qt-hm-controls__row">
-              <span class="qt-controls__label">Rows</span>
-              <div class="vq-toggle" id="qt-hm-level" role="tablist" aria-label="Row level">
-                <button class="vq-toggle__btn" type="button" data-level="family">Family</button>
-                <button class="vq-toggle__btn active" type="button" data-level="species">Species</button>
-                ${hasClu ? `<button class="vq-toggle__btn" type="button" data-level="cluster">Cluster</button>` : ''}
-                <button class="vq-toggle__btn" type="button" data-level="contig">Contig</button>
-              </div>
-              <span class="qt-controls__label">Filter</span>
-              <select class="vq-select qt-hm-filter" id="qt-hm-filter" aria-label="Restrict to"></select>
-              <input class="vq-input vq-input--sm qt-hm-search" type="search" id="qt-hm-search"
-                     placeholder="Search rows…" aria-label="Search rows">
-            </div>
-            <div class="qt-hm-controls__row">
-              <span class="qt-controls__label">Metric</span>
-              <div class="vq-toggle" id="qt-hm-metric" role="tablist" aria-label="Heatmap metric">
-                <button class="vq-toggle__btn active" type="button" data-metric="rpm">RPM</button>
-                ${hasHk ? `<button class="vq-toggle__btn" type="button" data-metric="hk">× HK</button>` : ''}
-                <button class="vq-toggle__btn" type="button" data-metric="tpm">TPM</button>
-              </div>
-              <div class="vq-toggle" id="qt-hm-scale" role="tablist" aria-label="Colour scale">
-                <button class="vq-toggle__btn active" type="button" data-scale="log">Log</button>
-                <button class="vq-toggle__btn" type="button" data-scale="z">Row z-score</button>
-              </div>
-              <label class="qt-hm-check">Sort
-                <select class="vq-select" id="qt-hm-sort">
-                  <option value="mean">Mean abundance</option>
-                  <option value="prev">Prevalence</option>
-                  <option value="name">Name</option>
-                </select>
-              </label>
-              <label class="qt-hm-check">Show
-                <select class="vq-select" id="qt-hm-top">
-                  <option value="20">Top 20</option>
-                  <option value="40" selected>Top 40</option>
-                  <option value="100">Top 100</option>
-                  <option value="0">All</option>
-                </select>
-              </label>
-              <label class="qt-hm-check"><input type="checkbox" id="qt-hm-vals" checked> Values</label>
-            </div>
-            <div class="qt-hm-controls__row">
-              <span class="qt-controls__label">Colours</span>
-              <select class="vq-select qt-hm-pal" id="qt-hm-pal" aria-label="Colour scheme"></select>
-              <span class="qt-hm-swatch" id="qt-hm-swatch" aria-hidden="true"></span>
-              <label class="qt-hm-check"><input type="checkbox" id="qt-hm-rev"> Reverse</label>
-              <span class="qt-controls__hint" id="qt-hm-palhint"></span>
-            </div>
-            ${_hkGenes.length || _kingdoms.length ? `
-            <div class="qt-hm-controls__row">
-              <span class="qt-controls__label">Add</span>
-              ${_hkGenes.length ? `
-              <label class="qt-hm-check"><input type="checkbox" id="qt-hm-ref"> Reference genes</label>
-              <select class="vq-select" id="qt-hm-refn" aria-label="How many reference genes">
-                <option value="5">top 5</option><option value="10">top 10</option>
-                <option value="0">all ${_hkGenes.length}</option>
-              </select>` : ''}
-              ${_kingdoms.length ? `<label class="qt-hm-check"><input type="checkbox" id="qt-hm-cons"> Conserved housekeeping (kingdom totals)</label>` : ''}
-              <span class="qt-controls__hint" id="qt-hm-addhint">host rows carry TPM only — shown with × HK or TPM</span>
-            </div>` : ''}
-          </div>
-
-          <div class="vq-chart-card__body qt-scroll" id="qt-hm"></div>
-        </div>
       </section>
     </div>
   `;
@@ -357,6 +404,10 @@ function vqInitQuant(clusters, samples) {
     const tr = e.target.closest('tr[data-gid]');
     if (tr) VQ.jumpToViewer(tr.dataset.gid);
   });
+  document.getElementById('qt-contigs').addEventListener('keydown', e => {
+    const tr = e.target.closest('tr[data-gid]');
+    if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); VQ.jumpToViewer(tr.dataset.gid); }
+  });
 
   // ── Heatmap: its own controls, never touching the target above ──
   const hmToggle = (id, attr, key) => el.querySelectorAll(`#${id} [data-${attr}]`).forEach(b =>
@@ -389,6 +440,10 @@ function vqInitQuant(clusters, samples) {
     const svg = document.querySelector('#qt-hm svg'); if (svg) VQ.exportSVG(svg, hmFile('svg'));
   });
   document.getElementById('qt-hm-csv').addEventListener('click', () => VQ.downloadText(_heatmapCsv(), hmFile('csv')));
+
+  document.getElementById('qt-lib-csv')?.addEventListener('click', () => VQ.downloadText(_libCsv(), 'viralquest_libraries.csv'));
+  _renderLibraries();
+  _wireContextBar();
 
   // A cluster picked in General Clusters becomes the target (Cluster grouping).
   document.addEventListener('vq:cluster-select', e => {
@@ -518,6 +573,8 @@ function _renderTarget() {
   _drawParts(e);
   _renderContigs(e);
   _drawCooccurrence(e);
+  _renderContextBar(e);
+  if (document.querySelector('#qt-hm svg')) _drawHeatmap();
 }
 
 function _renderHead(e) {
@@ -555,13 +612,20 @@ function _renderKpis(e) {
   const hkMed = hk.length ? d3.quantileSorted(hk, 0.5) : null;
   const shares = _samples.filter(s => e.bySample.has(s.name)).map(s => _shareOf(e, s).share).sort((a, b) => a - b);
   const shMed = shares.length ? d3.quantileSorted(shares, 0.5) : null;
+  const br = e.contigs.map(c => c.breadth).filter(v => v != null);
+  const bestBr = br.length ? d3.max(br) : null;
+  const dp = e.contigs.map(c => c.depth).filter(v => v != null).sort((a, b) => a - b);
+  const lowS = _samples.filter(s => { const b = e.bySample.get(s.name); return b && b.reads < _LOW_READS; }).length;
   host.innerHTML = [
-    VQ.statChip('Detected In', `${e.prev}/${_samples.length}`, 'accent', 'samples with Salmon reads'),
-    VQ.statChip('Total Reads', fmt(Math.round(e.reads)), '', `${fmt(e.contigs.length)} contig${e.contigs.length === 1 ? '' : 's'}`),
+    VQ.statChip('Detected In', `${e.prev}/${_samples.length}`, lowS ? 'warn' : 'accent',
+      lowS ? `${lowS} with < ${_LOW_READS} reads (low support)` : 'samples with Salmon reads'),
+    VQ.statChip('Total Reads', _int(e.reads), '', `${fmt(e.contigs.length)} contig${e.contigs.length === 1 ? '' : 's'}`),
     VQ.statChip(`Peak ${unit}`, peak ? _fmtVal(peak.v) : '—', 'success', peak ? `in ${peak.s.name}` : ''),
     VQ.statChip('Share of Viral Reads', shMed == null ? '—' : _fmtPct(shMed), '', 'median where detected'),
     ...(hkMed != null ? [VQ.statChip('vs Host Baseline', _fmtVal(hkMed, 'hk'), hkMed >= 1 ? 'warn' : '',
-      hkMed >= 1 ? 'median · above the housekeeping median' : 'median · below the housekeeping median')] : []),
+      hkMed >= 1 ? 'median · above host housekeeping' : 'median · below host housekeeping')] : []),
+    ...(bestBr != null ? [VQ.statChip('Genome Coverage', _fmtPct(bestBr), bestBr >= 0.8 ? 'success' : bestBr < 0.5 ? 'warn' : '',
+      `best contig · median depth ${dp.length ? d3.quantileSorted(dp, 0.5).toFixed(1) + '×' : '—'}`)] : []),
   ].join('');
 }
 
@@ -569,7 +633,7 @@ function _fmtVal(v, metric = _S.metric) {
   if (v == null || isNaN(v)) return '—';
   if (metric === 'hk') return v >= 10 ? v.toFixed(0) + '×' : v >= 0.01 ? v.toFixed(2) + '×' : v > 0 ? '<0.01×' : '0×';
   if (v === 0) return '0';
-  if (v >= 1000) return Math.round(v).toLocaleString();
+  if (v >= 1000) return Math.round(v).toLocaleString('en-US');
   if (v >= 10) return v.toFixed(1);
   if (v >= 0.1) return v.toFixed(2);
   return v.toExponential(1);
@@ -594,7 +658,7 @@ function _fmtShort(v) {
 function _fmtTpm(v) {
   if (v == null || isNaN(v)) return '—';
   if (v === 0)   return '0';
-  if (v >= 1000) return v.toFixed(0);
+  if (v >= 1000) return Math.round(v).toLocaleString('en-US');
   if (v >= 10)   return v.toFixed(1);
   return v.toFixed(2);
 }
@@ -606,8 +670,18 @@ function _trunc(s, n) {
 
 const _safe = s => String(s || 'target').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60);
 
+/* Width available to content: clientWidth includes the card body's padding,
+   so sizing the SVG to it made every chart 32 px too wide (scrollbar). */
+function _innerW(host) {
+  const cs = getComputedStyle(host);
+  return Math.max(0, (host.clientWidth || 0) - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
+}
+
+/* Approximate rendered width of SVG text (11px UI / mono fonts). */
+const _tw = (s, px = 6.6) => String(s ?? '').length * px;
+
 function _pxSvg(host, minW, H) {
-  const W = Math.max(host.clientWidth || 0, minW);
+  const W = Math.max(_innerW(host), minW);
   host.innerHTML = '';
   const svg = d3.select(host).append('svg')
     .attr('width', W).attr('height', H).attr('viewBox', `0 0 ${W} ${H}`)
@@ -630,15 +704,19 @@ function _drawLoad(e) {
   table.innerHTML = `
     <table class="vq-table vq-vt">
       <thead><tr><th>Sample</th><th class="vq-vt-num">Contigs</th><th class="vq-vt-num">Reads</th>
-        <th class="vq-vt-num">RPM</th><th class="vq-vt-num">TPM</th>${hasHk ? '<th class="vq-vt-num">× HK</th>' : ''}</tr></thead>
+        <th class="vq-vt-num">RPM</th><th class="vq-vt-num">TPM</th>${hasHk ? '<th class="vq-vt-num">× HK</th>' : ''}
+        <th class="vq-vt-num" title="best breadth of coverage (≥1×) among the target's contigs in the sample">Breadth</th></tr></thead>
       <tbody>${cols.map(s => {
         const b = e.bySample.get(s.name);
-        if (!b) return `<tr class="qt-absent"><td>${esc(s.name)}</td><td class="vq-vt-num" colspan="${hasHk ? 5 : 4}"><span class="vq-vt-na">not detected</span></td></tr>`;
-        return `<tr><td>${esc(s.name)}</td><td class="vq-vt-num">${b.n}</td>
-          <td class="vq-vt-num">${Math.round(b.reads).toLocaleString()}</td>
+        if (!b) return `<tr class="qt-absent"><td>${esc(s.name)}</td><td class="vq-vt-num" colspan="${hasHk ? 6 : 5}"><span class="vq-vt-na">not detected</span></td></tr>`;
+        const brs = e.contigs.filter(c => c.sample === s.name && c.breadth != null).map(c => c.breadth);
+        const low = b.reads < _LOW_READS;
+        return `<tr${low ? ' class="qt-low"' : ''}><td>${esc(s.name)}${low ? ' <span class="qt-low-tag" title="fewer than ' + _LOW_READS + ' reads — treat as tentative">low</span>' : ''}</td><td class="vq-vt-num">${b.n}</td>
+          <td class="vq-vt-num">${_int(b.reads)}</td>
           <td class="vq-vt-num">${_fmtVal(_val(e, s, 'rpm'), 'rpm')}</td>
           <td class="vq-vt-num">${_fmtTpm(b.tpm)}</td>
-          ${hasHk ? `<td class="vq-vt-num">${_fmtVal(_val(e, s, 'hk'), 'hk')}</td>` : ''}</tr>`;
+          ${hasHk ? `<td class="vq-vt-num">${_fmtVal(_val(e, s, 'hk'), 'hk')}</td>` : ''}
+          <td class="vq-vt-num">${brs.length ? _breadthCell(d3.max(brs)) : '<span class="vq-vt-na">—</span>'}</td></tr>`;
       }).join('')}</tbody>
     </table>`;
 
@@ -664,16 +742,18 @@ function _drawLoad(e) {
   vals.forEach(({ s, v }) => {
     const cx = x(s.name) + x.bandwidth() / 2;
     svg.append('text').attr('class', 'qt-axis')
-      .attr('transform', `translate(${cx + 3},${H - padB + 12}) rotate(-40)`).attr('text-anchor', 'end').text(_trunc(s.name, 16));
+      .attr('transform', `translate(${cx + 3},${H - padB + 12}) rotate(-40)`).attr('text-anchor', 'end').text(_trunc(s.name, 14))
+      .append('title').text(s.name);
     if (v == null || v <= 0) {
       svg.append('text').attr('class', 'qt-axis').attr('x', cx).attr('y', H - padB - 6).attr('text-anchor', 'middle').text('—');
       return;
     }
+    const rd = e.bySample.get(s.name).reads, low = rd < _LOW_READS;
     svg.append('line').attr('class', 'qt-lollipop').attr('x1', cx).attr('x2', cx).attr('y1', base).attr('y2', y(v));
-    svg.append('circle').attr('class', 'qt-lollipop__dot').attr('cx', cx).attr('cy', y(v)).attr('r', 6.5)
+    svg.append('circle').attr('class', 'qt-lollipop__dot' + (low ? ' qt-lollipop__dot--low' : '')).attr('cx', cx).attr('cy', y(v)).attr('r', 6.5)
       .on('mousemove', evt => VQ.tooltipShow(`<div class="vq-tooltip__title">${esc(s.name)}</div>
         <div class="vq-tooltip__row"><span class="vq-tooltip__key">${esc(_METRICS[_S.metric].label)}</span><span>${_fmtVal(v)}</span>
-        <span class="vq-tooltip__key">Reads</span><span>${Math.round(e.bySample.get(s.name).reads).toLocaleString()}</span></div>`, evt))
+        <span class="vq-tooltip__key">Reads</span><span>${_int(rd)}${low ? ' · low support' : ''}</span></div>`, evt))
       .on('mouseleave', VQ.tooltipHide);
     svg.append('text').attr('class', 'qt-num').attr('x', cx).attr('y', y(v) - 12).attr('text-anchor', 'middle').text(_fmtShort(v));
   });
@@ -692,15 +772,18 @@ function _drawShare(e) {
   const cols = _order.map(i => _samples[i]);
   const rows = cols.map(s => ({ s, ..._shareOf(e, s) }));
 
-  const padL = 130, padR = 120, rowH = 28;
-  const { svg, W } = _pxSvg(host, 380, rows.length * rowH + 8);
+  const rowH = 28;
+  const rankTxt = r => r.rank ? `#${r.rank} of ${r.of}` : '';
+  const padL = Math.min(150, 14 + d3.max(rows, r => _tw(_trunc(r.s.name, 18), 7)));
+  const padR = 24 + _tw('00.00%', 7) + d3.max(rows, r => _tw(rankTxt(r), 6.6));
+  const { svg, W } = _pxSvg(host, padL + padR + 120, rows.length * rowH + 8);
   const x = d3.scaleLinear().domain([0, 1]).range([padL, W - padR]);
   rows.forEach((r, j) => {
     const y = 4 + j * rowH;
     const g = svg.append('g').attr('class', 'qt-row');
     g.append('rect').attr('class', 'qt-row__bg').attr('x', 0).attr('y', y).attr('width', W).attr('height', rowH);
     g.append('text').attr('class', 'qt-axis-strong').attr('x', 6).attr('y', y + rowH / 2)
-      .attr('dominant-baseline', 'central').text(_trunc(r.s.name, 18));
+      .attr('dominant-baseline', 'central').text(_trunc(r.s.name, 18)).append('title').text(r.s.name);
     g.append('rect').attr('class', 'qt-track').attr('x', padL).attr('y', y + 8).attr('width', W - padR - padL)
       .attr('height', rowH - 16).attr('rx', 5);
     if (r.mine > 0) g.append('rect').attr('class', 'qt-share__bar').attr('x', padL).attr('y', y + 8)
@@ -709,12 +792,12 @@ function _drawShare(e) {
       .attr('dominant-baseline', 'central').text(r.mine > 0 ? _fmtPct(r.share) : '—');
     g.append('text').attr('class', 'qt-num qt-num--muted').attr('x', W - 6).attr('y', y + rowH / 2)
       .attr('text-anchor', 'end').attr('dominant-baseline', 'central')
-      .text(r.rank ? `#${r.rank} of ${r.of}` : '');
+      .text(rankTxt(r));
     g.on('mousemove', evt => VQ.tooltipShow(`
         <div class="vq-tooltip__title">${esc(r.s.name)}</div>
         <div class="vq-tooltip__row">
-          <span class="vq-tooltip__key">Target reads</span><span>${Math.round(r.mine).toLocaleString()}</span>
-          <span class="vq-tooltip__key">Viral reads</span><span>${Math.round(r.tot).toLocaleString()}</span>
+          <span class="vq-tooltip__key">Target reads</span><span>${_int(r.mine)}</span>
+          <span class="vq-tooltip__key">Viral reads</span><span>${_int(r.tot)}</span>
           <span class="vq-tooltip__key">Share</span><span>${_fmtPct(r.share)}</span>
           ${r.rank ? `<span class="vq-tooltip__key">Rank</span><span>${r.rank} of ${r.of} ${plural}</span>` : ''}
         </div>`, evt))
@@ -738,8 +821,8 @@ function _drawHk(e) {
   const mine = pts.filter(p => p.e === e);
   if (!mine.length) { host.innerHTML = '<div class="vq-empty">The target has no TPM against a housekeeping baseline.</div>'; return; }
 
-  const padL = 44, padR = 14, padT = 12, padB = 70, H = 300;
-  const { svg, W } = _pxSvg(host, 340, H);
+  const padL = 60, padR = 14, padT = 18, padB = 70, H = 300;
+  const { svg, W } = _pxSvg(host, 300, H);
   const lo = Math.min(-2, d3.min(pts, p => p.l)), hi = Math.max(2, d3.max(pts, p => p.l));
   const y = d3.scaleLinear().domain([lo, hi]).nice().range([H - padB, padT]);
   const x = d3.scalePoint().domain(cols.map(s => s.name)).range([padL, W - padR]).padding(0.5);
@@ -750,11 +833,13 @@ function _drawHk(e) {
     svg.append('text').attr('class', 'qt-axis').attr('x', padL - 6).attr('y', y(t))
       .attr('text-anchor', 'end').attr('dominant-baseline', 'central').text(t);
   });
-  svg.append('text').attr('class', 'qt-axis qt-zero__lbl').attr('x', W - padR - 2).attr('y', y(0) - 5)
-    .attr('text-anchor', 'end').text('= host HK median');
+  svg.append('text').attr('class', 'qt-axis').attr('transform', `translate(12,${(padT + H - padB) / 2}) rotate(-90)`)
+    .attr('text-anchor', 'middle').text('log₂ (TPM / host HK median)');
+  svg.append('text').attr('class', 'qt-axis qt-zero__lbl').attr('x', padL + 4).attr('y', padT - 6)
+    .text('- - - 0 = host housekeeping median');
   cols.forEach(s => svg.append('text').attr('class', 'qt-axis')
     .attr('transform', `translate(${x(s.name) + 3},${H - padB + 12}) rotate(-40)`)
-    .attr('text-anchor', 'end').text(_trunc(s.name, 16)));
+    .attr('text-anchor', 'end').text(_trunc(s.name, 14)).append('title').text(s.name));
 
   const jit = (k, s) => ((Math.sin((k.length * 31 + s.length) * 12.9898 + k.charCodeAt(0)) * 43758.5453) % 1 + 1) % 1 - 0.5;
   pts.filter(p => p.e !== e).forEach(p => svg.append('circle').attr('class', 'qt-hk-pt qt-hk-pt--rest')
@@ -811,9 +896,19 @@ function _drawParts(e) {
   const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, _TOP_PARTS).map(([k]) => k);
   const color = new Map(top.map((k, i) => [k, _PART_COLORS[i % _PART_COLORS.length]]));
   const cols = _order.map(i => _samples[i]).filter(s => e.bySample.has(s.name));
+  const card = document.getElementById('qt-parts-card');
+  card?.classList.toggle('qt-card--single', totals.size === 1);
+  if (totals.size === 1) {
+    const only = [...totals.keys()][0];
+    host.innerHTML = `<div class="qt-single">All of the target’s reads in ${cols.length} sample${cols.length === 1 ? '' : 's'} fall in one part: <b>${esc(only)}</b> — nothing to break down.</div>`;
+    if (legend) legend.innerHTML = '';
+    return;
+  }
 
-  const padL = 140, padR = 100, rowH = 26;
-  const { svg, W } = _pxSvg(host, 520, cols.length * rowH + 8);
+  const rowH = 26;
+  const padL = Math.min(150, 14 + d3.max(cols, s => _tw(_trunc(s.name, 18), 7)));
+  const padR = 18 + d3.max(cols, s => _tw(_int(d3.sum(e.contigs.filter(c => c.sample === s.name), c => c.reads || 0)) + ' reads', 6.8));
+  const { svg, W } = _pxSvg(host, padL + padR + 160, cols.length * rowH + 8);
   const x = d3.scaleLinear().domain([0, 1]).range([padL, W - padR]);
   cols.forEach((s, j) => {
     const y = 4 + j * rowH;
@@ -842,14 +937,14 @@ function _drawParts(e) {
           <div class="vq-tooltip__row">
             <span class="vq-tooltip__key">Sample</span><span>${esc(s.name)}</span>
             <span class="vq-tooltip__key">Share</span><span>${_fmtPct(f)} of the target’s reads</span>
-            <span class="vq-tooltip__key">Reads</span><span>${Math.round(r).toLocaleString()}</span>
+            <span class="vq-tooltip__key">Reads</span><span>${_int(r)}</span>
           </div>`, evt))
         .on('mouseleave', VQ.tooltipHide);
       acc += f;
     });
     g.append('text').attr('class', 'qt-num').attr('x', W - 6).attr('y', y + rowH / 2)
       .attr('text-anchor', 'end').attr('dominant-baseline', 'central')
-      .text(`${Math.round(tot).toLocaleString()} reads`);
+      .text(`${_int(tot)} reads`);
   });
   if (legend) legend.innerHTML = top.map(k =>
     `<span class="ov-legend__item"><span class="ov-legend__dot" style="background:${color.get(k)}"></span>${esc(_trunc(k, 48))}</span>`).join('')
@@ -868,29 +963,35 @@ function _renderContigs(e) {
   const rows = e.contigs.slice().sort((a, b) => (b.reads || 0) - (a.reads || 0));
   const hasHk = _samples.some(s => s.hkMed);
   const showSp = _S.group !== 'species', showClu = _S.group !== 'cluster' && rows.some(c => c.cluster);
-  if (sub) sub.textContent = `${rows.length} contig${rows.length === 1 ? '' : 's'} · sorted by reads · click a row to open it in the Sequence Viewer`;
+  const nLow = rows.filter(c => c.reads != null && c.reads < _LOW_READS).length;
+  if (sub) sub.textContent = `${rows.length} contig${rows.length === 1 ? '' : 's'}${nLow ? ` · ${nLow} with < ${_LOW_READS} reads` : ''} · sorted by reads · click (or Enter) to open in the Sequence Viewer`;
   host.innerHTML = `
     <table class="vq-table vq-vt">
       <thead><tr>
         <th>Sample</th><th>Contig</th>${showSp ? '<th>Species</th>' : ''}${showClu ? '<th>Cluster</th>' : ''}
         <th>Novelty</th><th class="vq-vt-num">Length (bp)</th><th class="vq-vt-num">Reads</th>
         <th class="vq-vt-num">RPM</th><th class="vq-vt-num">TPM</th>${hasHk ? '<th class="vq-vt-num">× HK</th>' : ''}
+        <th class="vq-vt-num" title="mean read depth over the contig">Depth</th>
+        <th class="vq-vt-num" title="fraction of the contig covered by ≥1 read">Breadth</th>
       </tr></thead>
       <tbody>${rows.map(c => {
         const s = byName.get(c.sample);
         const rpm = c.reads != null && s.input ? c.reads / s.input * 1e6 : null;
         const hk = c.tpm != null && s.hkMed ? c.tpm / s.hkMed : null;
-        return `<tr data-gid="${esc(c.gid)}" title="Open ${esc(c.id)} in the Sequence Viewer">
+        const low = c.reads != null && c.reads < _LOW_READS;
+        return `<tr data-gid="${esc(c.gid)}" tabindex="0" title="Open ${esc(c.id)} in the Sequence Viewer"${low ? ' class="qt-low"' : ''}>
           <td>${esc(c.sample)}</td>
           <td class="vq-td--mono">${esc(c.id)}</td>
           ${showSp ? `<td class="vq-vt-species">${esc(c.species)}</td>` : ''}
           ${showClu ? `<td class="vq-td--mono">${c.cluster ? esc(c.cluster) : '<span class="vq-vt-na">—</span>'}</td>` : ''}
           <td>${c.nov && NOV ? `<span class="vq-nov vq-nov--${c.nov}">${esc(NOV.label[c.nov])}</span>` : '<span class="vq-vt-na">—</span>'}</td>
-          <td class="vq-vt-num">${c.length.toLocaleString()}</td>
-          <td class="vq-vt-num">${c.reads == null ? '—' : Math.round(c.reads).toLocaleString()}</td>
+          <td class="vq-vt-num">${_int(c.length)}</td>
+          <td class="vq-vt-num">${c.reads == null ? '—' : _int(c.reads)}${low ? ' <span class="qt-low-tag">low</span>' : ''}</td>
           <td class="vq-vt-num">${_fmtVal(rpm, 'rpm')}</td>
           <td class="vq-vt-num">${_fmtTpm(c.tpm)}</td>
           ${hasHk ? `<td class="vq-vt-num">${_fmtVal(hk, 'hk')}</td>` : ''}
+          <td class="vq-vt-num">${c.depth == null ? '<span class="vq-vt-na">—</span>' : c.depth.toFixed(1) + '×'}</td>
+          <td class="vq-vt-num">${c.breadth == null ? '<span class="vq-vt-na">—</span>' : _breadthCell(c.breadth)}</td>
         </tr>`;
       }).join('')}</tbody>
     </table>`;
@@ -906,7 +1007,8 @@ function _drawCooccurrence(e) {
   const esc = VQ.esc;
   const sub = document.getElementById('qt-co-sub');
   if (!e) { host.innerHTML = ''; return; }
-  if (sub) sub.textContent = `Pearson r of log(1 + ${_METRICS[_S.metric].label}) across ${_samples.length} samples (absent = 0) · strongest positive and negative · click a bar to make it the target`;
+  if (sub) sub.textContent = `Pearson r of log(1 + ${_METRICS[_S.metric].label}) across ${_samples.length} samples (absent = 0) · strongest positive and negative · faded = fewer than 3 shared samples · click a bar to make it the target`
+    + (_samples.length < 6 ? ' · with so few samples, treat r as exploratory' : '');
   if (e.prev < 2) {
     host.innerHTML = '<div class="vq-empty">The target occurs in a single sample — co-occurrence needs at least two.</div>';
     return;
@@ -927,8 +1029,12 @@ function _drawCooccurrence(e) {
   const rows = pos.concat(neg);
   if (!rows.length) { host.innerHTML = '<div class="vq-empty">No other virus varies with the target.</div>'; return; }
 
-  const padL = 300, padR = 180, rowH = 24;
-  const { svg, W } = _pxSvg(host, 640, rows.length * rowH + 34 + (neg.length && pos.length ? 10 : 0));
+  const rowH = 24;
+  const avail = _innerW(host);
+  const padR = 24 + _tw('r = -0.00', 6.8) + _tw('00 shared', 6.6);
+  const padL = Math.max(140, Math.min(300, avail * 0.34));
+  const lblChars = Math.floor((padL - 16) / 6.4);
+  const { svg, W } = _pxSvg(host, padL + padR + 160, rows.length * rowH + 34 + (neg.length && pos.length ? 10 : 0));
   const x = d3.scaleLinear().domain([-1, 1]).range([padL, W - padR]);
   [-1, -0.5, 0, 0.5, 1].forEach(v => {
     svg.append('line').attr('class', v === 0 ? 'qt-zero' : 'ov-grid').attr('x1', x(v)).attr('x2', x(v))
@@ -942,7 +1048,8 @@ function _drawCooccurrence(e) {
     g.append('rect').attr('class', 'qt-row__bg').attr('x', 0).attr('y', y).attr('width', W).attr('height', rowH);
     g.append('text').attr('class', 'qt-co__lbl').attr('x', padL - 10).attr('y', y + rowH / 2)
       .attr('text-anchor', 'end').attr('dominant-baseline', 'central')
-      .text(_trunc(d.x.label, 40) + (d.x.sub ? ` · ${d.x.sub}` : ''));
+      .text(_trunc(d.x.label + (d.x.sub ? ` · ${d.x.sub}` : ''), lblChars)).append('title').text(d.x.label);
+    if (d.both < 3) g.attr('opacity', 0.5);
     g.append('rect').attr('class', d.r > 0 ? 'qt-co__pos' : 'qt-co__neg')
       .attr('x', Math.min(x(0), x(d.r))).attr('y', y + 5).attr('width', Math.abs(x(d.r) - x(0))).attr('height', rowH - 10).attr('rx', 3);
     g.append('text').attr('class', 'qt-num').attr('x', W - padR + 10).attr('y', y + rowH / 2)
@@ -1025,7 +1132,7 @@ function _heatmapRows() {
     .filter(g => !q || `${g.label} ${g.sub}`.toLowerCase().includes(q))
     .map(g => {
       const vals = cols.map(s => { const b = g.by.get(s.name); return _metricOf(b?.reads, b?.tpm, s, !!b, m); });
-      return { kind: 'viral', label: g.label, sub: g.sub, vals,
+      return { kind: 'viral', key: g.key, label: g.label, sub: g.sub, vals,
                mean: d3.mean(vals, v => v || 0) || 0, prev: g.by.size };
     });
   const cmp = { mean: (a, b) => b.mean - a.mean, prev: (a, b) => b.prev - a.prev || b.mean - a.mean,
@@ -1148,16 +1255,20 @@ function _drawHeatmap() {
     dom = [0, d3.max(flat) || 1]; color = v => pal(v / dom[1]);
   }
 
-  const avail = host.clientWidth || 900;
-  const labW = Math.min(340, Math.max(220, avail * 0.24)), padR = 60, rowH = 24;
+  const avail = _innerW(host) || 900;
+  const labW = Math.min(340, Math.max(150, avail * 0.24)), padR = 48, rowH = 24;
   const longest = d3.max(cols, s => s.name.length) || 6;
-  const cell = Math.max(30, Math.min(150, (avail - labW - padR) / cols.length));
+  let cell = Math.max(28, Math.min(110, (avail - labW - padR) / cols.length));
   const rotate = cell < longest * 7 + 10;
+  // A -45° label leans right: the last columns need room past the grid.
+  const lean = rotate ? Math.min(20, longest) * 6.2 * 0.75 + 6 : 0;
+  if (rotate && labW + cols.length * cell + Math.max(padR, lean) > avail)
+    cell = Math.max(28, (avail - labW - Math.max(padR, lean)) / cols.length);
   const headH = (rotate ? Math.min(110, longest * 5.2 + 20) : 26) + (rows.some(x => x.kind !== 'viral') ? 12 : 0);
   const gaps = rows.map((r, i) => (i && r.kind !== rows[i - 1].kind ? 16 : 0));
   const yOf = i => headH + i * rowH + d3.sum(gaps.slice(0, i + 1));
   const H = yOf(rows.length - 1) + rowH + 48;
-  const { svg, W } = _pxSvg(host, labW + padR + cols.length * 30, H);
+  const { svg, W } = _pxSvg(host, labW + Math.max(padR, lean) + cols.length * cell, H);
   svg.append('rect').attr('width', W).attr('height', H).attr('fill', 'var(--vq-surface)');
   const labChars = Math.floor((labW - 16) / 6.6);
 
@@ -1176,9 +1287,17 @@ function _drawHeatmap() {
       .attr('x', 6).attr('y', y - 4).text(section[r.kind]);
     const lab = r.kind === 'viral' && _hm.level === 'contig' ? `${r.sub} · ${r.label}`
               : r.kind === 'viral' && _hm.level === 'cluster' ? `${r.sub} · ${r.label}` : r.label;
-    svg.append('text').attr('class', `qt-hm-lbl qt-hm-lbl--${r.kind}${_hm.level === 'contig' || _hm.level === 'cluster' ? ' qt-hm-lbl--mono' : ''}`)
+    const lt = svg.append('text').attr('class', `qt-hm-lbl qt-hm-lbl--${r.kind}${_hm.level === 'contig' || _hm.level === 'cluster' ? ' qt-hm-lbl--mono' : ''}${r.kind === 'viral' ? ' qt-hm-lbl--link' : ''}`)
       .attr('x', 6).attr('y', y + rowH / 2).attr('dominant-baseline', 'central')
-      .text(_trunc(lab, labChars)).append('title').text(lab);
+      .text(_trunc(lab, labChars));
+    lt.append('title').text(r.kind === 'viral' ? `${lab} — click to inspect in section 3` : lab);
+    if (r.kind === 'viral') {
+      const go = () => _inspectFromHeatmap(r);
+      lt.attr('tabindex', 0).attr('role', 'button').on('click', go)
+        .on('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+      if (_isCurrentTarget(r)) svg.insert('rect', ':first-child').attr('class', 'qt-hm-rowsel')
+        .attr('x', 0).attr('y', y).attr('width', labW + cols.length * cell + 40).attr('height', rowH).attr('rx', 4);
+    }
     cols.forEach((s, c) => {
       const x = labW + c * cell, z = Z[i][c], raw = r.vals[c];
       if (z == null) {
@@ -1195,7 +1314,9 @@ function _drawHeatmap() {
             <span class="vq-tooltip__key">Sample</span><span>${esc(s.name)}</span>
             <span class="vq-tooltip__key">${esc(_METRICS[m].label)}</span><span>${_fmtVal(raw, m)}</span>
           </div>`, evt))
-        .on('mouseleave', VQ.tooltipHide);
+        .on('mouseleave', VQ.tooltipHide)
+        .on('click', () => { if (r.kind === 'viral') _inspectFromHeatmap(r); })
+        .style('cursor', r.kind === 'viral' ? 'pointer' : null);
       if (_hm.values && cell >= 40) svg.append('text').attr('class', 'qt-hm-v')
         .attr('x', x + cell / 2).attr('y', y + rowH / 2).attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
         .attr('fill', d3.hsl(d3.color(fill)).l < 0.55 ? '#fff' : '#1e293b')
@@ -1224,6 +1345,141 @@ function _heatmapCsv() {
   return _csv(['row_type', 'level', 'row', 'id', ...cols.map(s => `${s.name}_${_hm.metric}`)],
     rows.map(r => [r.kind === 'viral' ? 'viral' : r.kind === 'ref' ? 'reference_gene' : 'conserved_kingdom',
                    r.kind === 'viral' ? _hm.level : '', r.label, r.sub, ...r.vals.map(v => _num(v))]));
+}
+
+// ── Libraries card · heatmap row → target · sticky context bar ─────────────
+
+function _breadthCell(b) {
+  const p = 100 * b, cls = b >= 0.8 ? 'hi' : b >= 0.5 ? 'mid' : 'lo';
+  return `<span class="vq-q vq-q--${cls}" title="${p.toFixed(1)}% of the contig covered by ≥1 read">${p >= 99.95 ? '100' : p.toFixed(0)}%</span>`;
+}
+
+function _libRows() {
+  const species = new Map();
+  _contigs.forEach(c => {
+    if (!species.has(c.sample)) species.set(c.sample, { all: new Set(), low: new Map() });
+    const sp = species.get(c.sample);
+    sp.all.add(c.species);
+    sp.low.set(c.species, (sp.low.get(c.species) || 0) + (c.reads || 0));
+  });
+  const order = _order.length ? _order.map(i => _samples[i]) : _samples;   // may run before _rebuild()
+  return order.map(s => {
+    const sp = species.get(s.name);
+    const viral = s.viralReads ?? d3.sum(_contigs.filter(c => c.sample === s.name), c => c.reads || 0);
+    return {
+      s, input: s.input, rate: s.rate, viral,
+      vrpm: s.input ? viral / s.input * 1e6 : null,
+      nSp: sp ? sp.all.size : 0,
+      nLow: sp ? [...sp.low.values()].filter(r => r < _LOW_READS).length : 0,
+      hk: s.hkMed,
+    };
+  });
+}
+
+function _renderLibraries() {
+  const host = document.getElementById('qt-lib');
+  if (!host) return;
+  const esc = VQ.esc;
+  const rows = _libRows();
+  const maxV = d3.max(rows, r => r.vrpm) || 1;
+  const medIn = d3.median(rows, r => r.input) || 0;
+  const hasHk = rows.some(r => r.hk);
+  const sub = document.getElementById('qt-lib-sub');
+  if (sub) sub.textContent = `${rows.length} libraries · viral load = viral reads per million input reads (bar, log scale) · `
+    + `depth flagged when < ⅓ of the median library (${_int(medIn)} reads) · low-support species have < ${_LOW_READS} reads`;
+  const lg = v => v > 0 ? Math.log10(1 + v) / Math.log10(1 + maxV) : 0;
+  host.innerHTML = `
+    <table class="vq-table vq-vt qt-lib">
+      <thead><tr>
+        <th>Sample</th>
+        <th class="vq-vt-num">Input reads</th>
+        <th class="vq-vt-num">Mapped</th>
+        <th class="vq-vt-num">Viral reads</th>
+        <th class="qt-lib__barcol">Viral load (RPM)</th>
+        <th class="vq-vt-num" title="distinct best-hit species with Salmon reads">Viral species</th>
+        ${hasHk ? '<th class="vq-vt-num" title="median TPM of the reference housekeeping genes — the × HK baseline">HK median</th>' : ''}
+      </tr></thead>
+      <tbody>${rows.map(r => {
+        const shallow = medIn && r.input && r.input < medIn / 3;
+        const lowMap = r.rate != null && r.rate < 50;
+        return `<tr>
+          <td>${esc(r.s.name)}</td>
+          <td class="vq-vt-num">${_int(r.input)}${shallow ? ' <span class="qt-low-tag" title="much shallower than the other libraries — absences here are weak evidence">shallow</span>' : ''}</td>
+          <td class="vq-vt-num">${r.rate == null ? '—' : r.rate.toFixed(1) + '%'}${lowMap ? ' <span class="qt-low-tag" title="under half of the reads mapped to the index">low</span>' : ''}</td>
+          <td class="vq-vt-num">${_int(r.viral)}</td>
+          <td class="qt-lib__barcol"><span class="qt-lib__bar"><span style="width:${(100 * lg(r.vrpm)).toFixed(1)}%"></span></span>
+              <span class="qt-lib__val">${r.vrpm == null ? '—' : _fmtShort(r.vrpm)}</span></td>
+          <td class="vq-vt-num">${r.nSp}${r.nLow ? ` <span class="vq-vt-na" title="${r.nLow} of them with < ${_LOW_READS} reads">(${r.nLow} low)</span>` : ''}</td>
+          ${hasHk ? `<td class="vq-vt-num">${r.hk ? _fmtTpm(r.hk) + ' TPM' : '—'}</td>` : ''}
+        </tr>`;
+      }).join('')}</tbody>
+    </table>`;
+}
+
+function _libCsv() {
+  return _csv(['sample', 'input_reads', 'mapping_rate', 'viral_reads', 'viral_rpm', 'viral_species', 'low_support_species', 'hk_median_tpm'],
+    _libRows().map(r => [r.s.name, _num(r.input), _num(r.rate), _num(r.viral), _num(r.vrpm), r.nSp, r.nLow, _num(r.hk)]));
+}
+
+/* Heatmap row → target of section 3 (contig rows open their species). */
+function _isCurrentTarget(r) {
+  const lvl = _hm.level === 'contig' ? null : _hm.level;
+  return lvl === _S.group && r.key === _S.target;
+}
+
+function _inspectFromHeatmap(r) {
+  let group = _hm.level, key = r.key;
+  if (group === 'contig') { const c = _contigs.find(x => x.gid === r.key); group = 'species'; key = c?.species; }
+  if (!key) return;
+  if (_S.group !== group) {
+    _S.group = group;
+    document.querySelectorAll('#qt-group [data-group]').forEach(x => x.classList.toggle('active', x.dataset.group === group));
+    _S.q = ''; const sIn = document.getElementById('qt-search'); if (sIn) sIn.value = '';
+    _ents = _buildEntities();
+  }
+  _S.target = null;
+  if (_ents.some(e => e.key === key)) { _S.target = key; _fillSelect(); _renderTarget(); }
+  document.getElementById('qt-drill')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* Slim bar that keeps the current target and metric in view while the
+   drill-down cards scroll (they all describe this one target). */
+function _renderContextBar(e) {
+  const bar = document.getElementById('qt-ctx');
+  if (!bar) return;
+  const esc = VQ.esc;
+  bar.innerHTML = e ? `<span class="qt-ctx__k">Inspecting</span><span class="qt-ctx__name">${esc(e.label)}</span>
+    ${e.sub ? `<span class="vq-badge vq-badge--cluster">${esc(e.sub)}</span>` : ''}
+    <span class="qt-ctx__meta">${_GROUP_LABEL[_S.group]} · ${e.prev}/${_samples.length} samples · ${_METRICS[_S.metric].label}</span>
+    <button class="vq-btn vq-btn--sm vq-btn--ghost qt-ctx__up" type="button">Change target ↑</button>` : '';
+  bar.querySelector('.qt-ctx__up')?.addEventListener('click', () =>
+    document.getElementById('qt-drill')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+
+function _wireContextBar() {
+  // A scroll listener, not an IntersectionObserver: a jump (heatmap click,
+  // Home/End, anchor) can move the target card from below the viewport to
+  // above it without ever intersecting, and the observer would never fire.
+  const card = document.querySelector('#section-quant .qt-target');
+  const bar = document.getElementById('qt-ctx');
+  const drill = document.getElementById('qt-drill');
+  if (!card || !bar || !drill) return;
+  if (window.__qtCtxScroll) window.removeEventListener('scroll', window.__qtCtxScroll);
+  let queued = false;
+  const sync = () => {
+    queued = false;
+    const navH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--vq-nav-h')) || 58;
+    const on = !document.getElementById('section-quant').hidden
+      && card.getBoundingClientRect().bottom < navH
+      && drill.getBoundingClientRect().bottom > navH + 140;
+    if (on !== bar.classList.contains('is-on')) {
+      bar.classList.toggle('is-on', on);
+      bar.setAttribute('aria-hidden', on ? 'false' : 'true');
+    }
+  };
+  window.__qtCtxScroll = () => { if (!queued) { queued = true; requestAnimationFrame(sync); } };
+  window.addEventListener('scroll', window.__qtCtxScroll, { passive: true });
+  sync();
 }
 
 // ── CSV exports (plain numbers, RFC 4180 quoting) ───────────────────────────
@@ -1256,12 +1512,12 @@ function _contigsCsv() {
   if (!e) return _csv(['contig_id'], []);
   const byName = new Map(_samples.map(s => [s.name, s]));
   return _csv(
-    ['sample', 'contig_id', 'species', 'family', 'cluster', 'novelty', 'length_bp', 'reads', 'rpm', 'tpm', 'hk_ratio'],
+    ['sample', 'contig_id', 'species', 'family', 'cluster', 'novelty', 'length_bp', 'reads', 'rpm', 'tpm', 'hk_ratio', 'mean_depth', 'breadth_1x'],
     e.contigs.slice().sort((a, b) => (b.reads || 0) - (a.reads || 0)).map(c => {
       const s = byName.get(c.sample);
       return [c.sample, c.id, c.species, c.family, c.cluster, c.nov, c.length, _num(c.reads),
               c.reads != null && s.input ? _num(c.reads / s.input * 1e6) : null, _num(c.tpm),
-              c.tpm != null && s.hkMed ? _num(c.tpm / s.hkMed) : null];
+              c.tpm != null && s.hkMed ? _num(c.tpm / s.hkMed) : null, _num(c.depth), _num(c.breadth)];
     }));
 }
 
