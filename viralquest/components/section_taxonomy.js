@@ -25,6 +25,8 @@
 
 // ── Baltimore / Genome class palette & ICTV inference ──────────────────────
 
+const MINLEN_STEP = 1000;   // nt moved by the −/+ buttons of "Min contig length"
+
 const GENOME_ORDER = [
   'ssDNA', 'dsDNA', 'dsRNA', 'ssRNA(+)', 'ssRNA(-)', 'ssRNA-RT', 'dsDNA-RT', 'Unclassified',
 ];
@@ -380,7 +382,7 @@ let _st = {
   family: 'all',
   eve: 'all',             // 'all' | 'exogenous' | 'any' | 'consensus' | 'conflict'
   minVq: 0,               // 0 | 25 | 45 | 70
-  minLen: 0,              // min contig length (nt): 0 | 500 | 1000 | 2000 | 5000 | 10000
+  minLen: 0,              // min contig length (nt): any integer ≥ 0 (0 = all); −/+ step MINLEN_STEP
   limit: 40,              // 25 | 40 | 80 | 0 (all)
   scaleMode: 'smart',     // 'smart' | 'linear' | 'fit'
   orfMode: 'clean',       // 'clean' | 'annotated' | 'all'
@@ -998,15 +1000,19 @@ function _renderShell(el) {
             </div>
 
             <div class="vq-filter-field tax-filter-field" data-tax-field="minLen">
-              <label class="vq-filter-field__label" for="tax-minlen">Min contig length</label>
-              <select class="vq-select tax-select" id="tax-minlen">
-                <option value="0">All lengths</option>
-                <option value="500">≥ 500 nt</option>
-                <option value="1000">≥ 1 kb</option>
-                <option value="2000">≥ 2 kb</option>
-                <option value="5000">≥ 5 kb</option>
-                <option value="10000">≥ 10 kb</option>
-              </select>
+              <label class="vq-filter-field__label" for="tax-minlen">Min contig length (nt)</label>
+              <div class="tax-stepper">
+                <button class="tax-stepper__btn" type="button" data-minlen-step="-1"
+                        aria-label="Decrease minimum contig length by ${MINLEN_STEP.toLocaleString('en-US')} nt"
+                        title="− ${MINLEN_STEP.toLocaleString('en-US')} nt" disabled>−</button>
+                <input class="vq-input tax-input tax-stepper__input" id="tax-minlen" type="number"
+                       inputmode="numeric" min="0" step="1" value="0" placeholder="0"
+                       title="Any length in nucleotides · 0 = all lengths · ↑/↓ or −/+ change it by ${MINLEN_STEP.toLocaleString('en-US')} nt">
+                <span class="tax-stepper__unit" aria-hidden="true">nt</span>
+                <button class="tax-stepper__btn" type="button" data-minlen-step="1"
+                        aria-label="Increase minimum contig length by ${MINLEN_STEP.toLocaleString('en-US')} nt"
+                        title="+ ${MINLEN_STEP.toLocaleString('en-US')} nt">+</button>
+              </div>
             </div>
 
             ${_ctx.hasEve ? `
@@ -1123,7 +1129,7 @@ function _wireControls(el) {
   bindSel('tax-genome', 'genome');
   bindSel('tax-family', 'family');
   bindSel('tax-minvq', 'minVq', Number);
-  bindSel('tax-minlen', 'minLen', Number);
+  _wireMinLen();
   bindSel('tax-eve', 'eve');
   bindSel('tax-sort', 'sortBy');
   bindSel('tax-minsamples', 'minSamples', Number);
@@ -1158,6 +1164,7 @@ function _wireControls(el) {
     setVal('tax-family', 'all');
     setVal('tax-minvq', 0);
     setVal('tax-minlen', 0);
+    _syncMinLenButtons();
     setVal('tax-eve', 'all');
     setVal('tax-sort', 'taxonomy');
     setVal('tax-minsamples', 1);
@@ -1194,6 +1201,68 @@ function _wireControls(el) {
       }
     });
   });
+}
+
+// ── Min contig length stepper ──────────────────────────────────────────────
+// Free numeric field (any whole number of nucleotides ≥ 0) with −/+ buttons
+// that move in MINLEN_STEP increments, snapping to the step grid
+// (1,234 → + → 2,000; − → 1,000). ↑/↓ in the field do the same.
+
+function _parseMinLen(raw) {
+  const n = Math.floor(Number(String(raw).replace(/[\s,._]/g, '')));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function _syncMinLenButtons() {
+  const dec = document.querySelector('[data-minlen-step="-1"]');
+  if (dec) dec.disabled = _st.minLen <= 0;
+}
+
+function _setMinLen(n, { rewrite = true } = {}) {
+  const v = Math.max(0, Math.floor(n) || 0);
+  const input = document.getElementById('tax-minlen');
+  if (input && rewrite) input.value = String(v);
+  const changed = v !== _st.minLen;
+  _st.minLen = v;
+  _syncMinLenButtons();
+  if (changed) _rerender();
+}
+
+function _stepMinLen(dir) {
+  const cur = _st.minLen;
+  const next = dir > 0
+    ? (Math.floor(cur / MINLEN_STEP) + 1) * MINLEN_STEP
+    : (Math.ceil(cur / MINLEN_STEP) - 1) * MINLEN_STEP;
+  _setMinLen(next);
+}
+
+function _wireMinLen() {
+  const input = document.getElementById('tax-minlen');
+  if (!input) return;
+  document.querySelectorAll('[data-minlen-step]').forEach(btn =>
+    btn.addEventListener('click', () => _stepMinLen(+btn.dataset.minlenStep)));
+  let timer = null;
+  // Typing applies after a short pause; the field is not rewritten so the cursor stays put.
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => _setMinLen(_parseMinLen(input.value), { rewrite: false }), 350);
+  });
+  // Leaving the field / Enter commits at once and normalises what is shown (e.g. "" → 0).
+  input.addEventListener('change', () => { clearTimeout(timer); _setMinLen(_parseMinLen(input.value)); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      clearTimeout(timer);
+      _st.minLen = _parseMinLen(input.value);   // step from what is typed, even if not applied yet
+      _stepMinLen(e.key === 'ArrowUp' ? 1 : -1);
+    } else if (e.key === 'Enter') {
+      clearTimeout(timer);
+      _setMinLen(_parseMinLen(input.value));
+    }
+  });
+  // A mouse wheel over a focused number field would silently change the filter.
+  input.addEventListener('wheel', () => { if (document.activeElement === input) input.blur(); }, { passive: true });
+  _syncMinLenButtons();
 }
 
 // ── Re-render orchestration ────────────────────────────────────────────────
