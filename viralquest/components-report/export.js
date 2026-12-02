@@ -651,7 +651,7 @@ function vqStatChip(label, value, mod = '', sub = '') {
 
 /** Locale-formatted number, or an em dash when missing. */
 function vqFmtNum(n) {
-  return (n == null || isNaN(n)) ? '—' : Number(n).toLocaleString();
+  return (n == null || isNaN(n)) ? '—' : Number(n).toLocaleString('en-US');
 }
 
 /** a / b as a one-decimal percentage string ('—' when b is 0 or missing). */
